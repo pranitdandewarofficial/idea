@@ -47,7 +47,6 @@ rm -f "$TMP_ZIP"
 echo "5/6 Applying WhiteSur, macOS-style controls and floating dock..."
 gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark'
 gsettings set org.gnome.desktop.wm.preferences button-layout 'close,minimize,maximize:'
-gsettings set org.gnome.desktop.interface gtk-decoration-layout 'close,minimize,maximize:'
 gsettings set org.gnome.shell disable-user-extensions false
 
 THEME_NAME="$(find "$HOME/.themes" "$HOME/.local/share/themes" -mindepth 1 -maxdepth 1 -type d -iname 'WhiteSur-Dark*' -printf '%f\n' 2>/dev/null | head -n1 || true)"
@@ -59,17 +58,25 @@ CURSOR_NAME="$(find "$HOME/.local/share/icons" -mindepth 1 -maxdepth 1 -type d -
 
 gsettings set org.gnome.shell enabled-extensions "['$EXT_UUID']"
 DOCK_SCHEMA='org.gnome.shell.extensions.dash-to-dock'
-gsettings set "$DOCK_SCHEMA" dock-position 'BOTTOM'
-gsettings set "$DOCK_SCHEMA" extend-height false
-gsettings set "$DOCK_SCHEMA" dock-fixed false
-gsettings set "$DOCK_SCHEMA" autohide true
-gsettings set "$DOCK_SCHEMA" intellihide true
-gsettings set "$DOCK_SCHEMA" dash-max-icon-size 48
-gsettings set "$DOCK_SCHEMA" show-trash false
-gsettings set "$DOCK_SCHEMA" show-mounts false
-gsettings set "$DOCK_SCHEMA" transparency-mode 'FIXED'
-gsettings set "$DOCK_SCHEMA" background-opacity 0.25
-gsettings set "$DOCK_SCHEMA" custom-theme-shrink true
+dock_set() {
+  local key="$1" value="$2"
+  if gsettings --schemadir "$EXT_DIR/schemas" list-keys "$DOCK_SCHEMA" 2>/dev/null | grep -qx "$key"; then
+    gsettings --schemadir "$EXT_DIR/schemas" set "$DOCK_SCHEMA" "$key" "$value"
+  else
+    echo "Skipping unsupported Dash to Dock setting: $key"
+  fi
+}
+dock_set dock-position "'BOTTOM'"
+dock_set extend-height false
+dock_set dock-fixed false
+dock_set autohide true
+dock_set intellihide true
+dock_set dash-max-icon-size 48
+dock_set show-trash false
+dock_set show-mounts false
+dock_set transparency-mode "'FIXED'"
+dock_set background-opacity 0.25
+dock_set custom-theme-shrink true
 
 echo "Applying WhiteSur GDM login-screen theme..."
 if [[ -x "$HOME/.local/src/WhiteSur-gtk-theme/tweaks.sh" ]]; then
