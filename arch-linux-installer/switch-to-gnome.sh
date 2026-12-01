@@ -11,7 +11,8 @@ ping -c 2 archlinux.org >/dev/null || { echo "Connect to the internet first."; e
 
 echo "[1/9] Installing only core desktop utilities and Brave build prerequisites..."
 sudo pacman -Syu --needed --noconfirm \
-  gnome gdm gnome-tweaks gnome-shell-extensions gnome-extensions-app \
+  gnome-shell gnome-session gnome-control-center gnome-settings-daemon gdm \
+  gnome-keyring xdg-desktop-portal-gnome gnome-tweaks gnome-shell-extensions gnome-extensions-app \
   gtk4 gtk3 sassc git curl wget unzip glib2 python gnome-console nautilus \
   smartmontools base-devel
 
