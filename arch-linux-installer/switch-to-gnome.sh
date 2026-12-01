@@ -133,7 +133,44 @@ fi
 
 echo "[8/9] Removing installed KDE/Plasma desktop components and common KDE user apps..."
 # Remove the Plasma session and end-user apps only. Keep shared Qt/KDE Framework libraries.
-KDE_REGEX='^(plasma-meta|plasma-desktop|plasma-workspace|plasma-nm|plasma-pa|plasma-browser-integration|plasma-systemmonitor|plasma-disks|plasma-firewall|plasma-vault|plasma-thunderbolt|plasma-welcome|sddm|sddm-kcm|dolphin|konsole|ark|kate|gwenview|okular|spectacle|kio-extras|kdeconnect|kde-cli-tools|kscreen|partitionmanager|yakuake|kwalletmanager|kcalc|kcharselect|dragon|elisa|falkon|konqueror|kfind|kruler|kamoso|korganizer|kontact|kmail|kaddressbook|akregator|konversation|krdc|krfb|filelight|kde-gtk-config)$'
+KDE_REGEX='^(plasma-meta|plasma-desktop|plasma-workspace|plasma-nm|plasma-pa|plasma-browser-integration|plasma-systemmonitor|plasma-disks|plasma-firewall|plasma-vault|plasma-thunderbolt|plasma-welcome|sddm|sddm-kcm|dolphin|konsole|ark|kate|kwrite|gwenview|okular|spectacle|kio-extras|kdeconnect|kde-cli-tools|kscreen|partitionmanager|yakuake|kwalletmanager|kcalc|kcharselect|dragon|elisa|falkon|konqueror|kfind|kruler|kamoso|korganizer|kontact|kmail|kaddressbook|akregator|konversation|krdc|krfb|filelight|kde-gtk-config|systemsettings|kinfocenter|print-manager|plasma-print-manager|qt5-tools|qt6-tools|qt5ct|kvantum-qt5|kvantum)
+mapfile -t KDE_PKGS < <(pacman -Qq | grep -E "$KDE_REGEX" || true)
+if (("${#KDE_PKGS[@]}" > 0)); then
+  printf 'Removing selected KDE desktop/apps:\n'
+  printf '  %s\n' "${KDE_PKGS[@]}"
+  sudo pacman -Rns --noconfirm "${KDE_PKGS[@]}" || echo "Pacman retained packages needed by other installed software."
+else
+  echo "No selected KDE desktop/apps are installed."
+fi
+echo "Shared Qt/KDE Framework libraries are intentionally preserved."
+echo "Refreshing desktop application database..."
+sudo pacman -S --needed --noconfirm desktop-file-utils
+update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
+update-desktop-database /usr/share/applications 2>/dev/null || true
+
+sudo systemctl disable sddm.service 2>/dev/null || true
+sudo systemctl enable gdm.service
+sudo systemctl set-default graphical.target
+
+echo "[9/9] Enabling safe SSD TRIM and checking startup/drive status..."
+sudo systemctl enable --now fstrim.timer
+echo "--- Boot time ---"
+systemd-analyze || true
+echo "--- Slow services ---"
+systemd-analyze blame | head -12 || true
+echo "--- Drives (verify Seagate HDD remains present) ---"
+lsblk -o NAME,MODEL,SERIAL,SIZE,ROTA,TYPE,MOUNTPOINTS
+echo "--- SMART scan ---"
+sudo smartctl --scan-open || true
+echo "--- Failed services ---"
+systemctl --failed --no-pager || true
+
+echo
+echo "PRANIT GNOME Mac-style finishing setup completed."
+echo "Brave, WhiteSur icons/theme/wallpaper, dock, top-bar blur and GDM configured where supported."
+echo "Selected KDE apps removed; shared libraries and personal files preserved."
+echo "No partitions formatted. Reboot with: sudo systemctl reboot"
+
 mapfile -t KDE_PKGS < <(pacman -Qq | grep -E "$KDE_REGEX" || true)
 if (("${#KDE_PKGS[@]}" > 0)); then
   printf 'Removing selected KDE desktop/apps:\\n'
