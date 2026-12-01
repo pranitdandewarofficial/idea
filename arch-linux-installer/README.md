@@ -19,7 +19,7 @@ curl -fsSL https://raw.githubusercontent.com/pranitdandewarofficial/idea/main/ar
 bash /root/pranit-arch-install.sh
 ```
 
-The script asks for an explicit erase confirmation, Linux username, hostname, and account passwords.
+The script asks for an explicit erase confirmation, Linux username, hostname, and account passwords. After the first KDE login, a one-time autostart task installs Brave from Flathub and downloads/runs the WhiteSur theme, icon and cursor installers. Its log is saved as `~/pranit-first-login-setup.log`.
 
 ## Included
 
@@ -37,8 +37,8 @@ The script asks for an explicit erase confirmation, Linux username, hostname, an
 
 1. Log in to KDE Plasma.
 2. Open System Settings → Appearance → Global Theme and configure your preferred dark appearance.
-3. Add a floating panel at the bottom, add Icons-only Task Manager, and set icon-only launchers for a macOS-style dock.
-4. Install WhiteSur KDE theme, icons and cursor from their upstream projects:
+3. The first-login setup task automatically attempts the WhiteSur KDE theme, icons, cursor and Brave installation. Check `~/pranit-first-login-setup.log` if anything fails.
+4. Add a floating panel at the bottom, add Icons-only Task Manager, and set icon-only launchers for a macOS-style dock.
    - https://github.com/vinceliuice/WhiteSur-kde
    - https://github.com/vinceliuice/WhiteSur-icon-theme
    - https://github.com/vinceliuice/WhiteSur-cursors
