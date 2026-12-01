@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Recover the existing PRANIT Arch install with automatic KDE login; never repartition.
+# Recover the existing PRANIT Arch install with user-chosen passwords; never repartition.
 set -Eeuo pipefail
 trap 'echo "RECOVERY FAILED at line $LINENO. Keep the USB booted and share this error."' ERR
 
@@ -10,31 +10,46 @@ mountpoint -q /mnt/boot || { echo "/mnt/boot is not mounted. Stop."; exit 1; }
 [[ -f /mnt/etc/arch-release ]] || { echo "Arch installation not found at /mnt."; exit 1; }
 arch-chroot /mnt id pranit >/dev/null 2>&1 || { echo "Installed user pranit not found."; exit 1; }
 
+get_password() {
+  local label="$1" first second
+  while true; do
+    printf '%s' "$label"
+    IFS= read -r -s first
+    printf '\nRetype password: '
+    IFS= read -r -s second
+    printf '\n'
+    if [[ -n "$first" && "$first" == "$second" ]]; then
+      REPLY="$first"
+      unset first second
+      return 0
+    fi
+    echo "Passwords did not match or were empty. Try again."
+    unset first second
+  done
+}
+
+echo "Choose a password for pranit. Typed characters will NOT appear."
+get_password "New password for pranit: "
+USER_PASS="$REPLY"
+echo "Choose a separate root password."
+get_password "New root password: "
+ROOT_PASS="$REPLY"
+printf 'pranit:%s\nroot:%s\n' "$USER_PASS" "$ROOT_PASS" | arch-chroot /mnt chpasswd
+unset USER_PASS ROOT_PASS
+
 ROOT_SOURCE="$(findmnt -no SOURCE /mnt | sed 's/\[.*//')"
 ROOT_UUID="$(blkid -s UUID -o value "$ROOT_SOURCE")"
-[[ -n "$ROOT_UUID" ]] || { echo "Could not identify installed Btrfs root UUID."; exit 1; }
-
-# Generate an undisclosed random account password so SDDM can autologin safely.
-# User does not need to type or know it. sudo is configured for passwordless use.
-RANDOM_PASS="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
-printf 'pranit:%s\n' "$RANDOM_PASS" | arch-chroot /mnt chpasswd
-unset RANDOM_PASS
+[[ -n "$ROOT_UUID" ]] || { echo "Could not identify installed root filesystem UUID."; exit 1; }
 
 arch-chroot /mnt /bin/bash -s -- "$ROOT_UUID" <<'CHROOT'
 set -Eeuo pipefail
 ROOT_UUID="$1"
 usermod -aG wheel,audio,video,storage pranit
-install -d -m 0755 /etc/sudoers.d /etc/sddm.conf.d
-echo '%wheel ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/10-wheel-nopasswd
-chmod 440 /etc/sudoers.d/10-wheel-nopasswd
-
-cat > /etc/sddm.conf.d/autologin.conf <<'EOF'
-[Autologin]
-User=pranit
-Session=plasma
-Relogin=false
-EOF
-
+install -d -m 0755 /etc/sudoers.d
+rm -f /etc/sudoers.d/10-wheel-nopasswd
+echo '%wheel ALL=(ALL:ALL) ALL' > /etc/sudoers.d/10-wheel
+chmod 440 /etc/sudoers.d/10-wheel
+rm -f /etc/sddm.conf.d/autologin.conf
 systemctl enable NetworkManager sddm bluetooth power-profiles-daemon cups
 
 bootctl --esp-path=/boot install
@@ -88,5 +103,5 @@ chown -R pranit:pranit /home/pranit/.local /home/pranit/.config
 CHROOT
 
 echo
-echo "RECOVERY COMPLETE. Automatic KDE login for pranit is configured."
+echo "RECOVERY COMPLETE. Your chosen passwords are set; KDE login will require your password."
 echo "No partitions were changed or formatted. Reboot with: reboot"
