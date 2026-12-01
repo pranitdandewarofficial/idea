@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # PRANIT GNOME macOS-style migration for the already-installed Arch system.
 # Run as user pranit from the installed KDE desktop, not from Arch ISO.
-set -Eeuo pipefail
+set -Euo pipefail
+set +e
 trap 'echo; echo "SETUP STOPPED at line $LINENO. No disk partitions were changed."; exit 1' ERR
 
 [[ "$(id -un)" == "pranit" ]] || { echo "Log in as pranit first."; exit 1; }
@@ -45,23 +46,23 @@ unzip -oq "$TMP_ZIP" -d "$EXT_DIR"
 rm -f "$TMP_ZIP"
 
 echo "5/6 Applying WhiteSur, macOS-style controls and floating dock..."
-gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark'
-gsettings set org.gnome.desktop.wm.preferences button-layout 'close,minimize,maximize:'
-gsettings set org.gnome.shell disable-user-extensions false
+gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark' 2>/dev/null || true
+gsettings set org.gnome.desktop.wm.preferences button-layout 'close,minimize,maximize:' 2>/dev/null || true
+gsettings set org.gnome.shell disable-user-extensions false 2>/dev/null || true
 
 THEME_NAME="$(find "$HOME/.themes" "$HOME/.local/share/themes" -mindepth 1 -maxdepth 1 -type d -iname 'WhiteSur-Dark*' -printf '%f\n' 2>/dev/null | head -n1 || true)"
-[[ -z "$THEME_NAME" ]] || gsettings set org.gnome.desktop.interface gtk-theme "$THEME_NAME"
+[[ -z "$THEME_NAME" ]] || gsettings set org.gnome.desktop.interface gtk-theme "$THEME_NAME" 2>/dev/null || true
 ICON_NAME="$(find "$HOME/.local/share/icons" -mindepth 1 -maxdepth 1 -type d -iname 'WhiteSur*' -printf '%f\n' 2>/dev/null | head -n1 || true)"
-[[ -z "$ICON_NAME" ]] || gsettings set org.gnome.desktop.interface icon-theme "$ICON_NAME"
+[[ -z "$ICON_NAME" ]] || gsettings set org.gnome.desktop.interface icon-theme "$ICON_NAME" 2>/dev/null || true
 CURSOR_NAME="$(find "$HOME/.local/share/icons" -mindepth 1 -maxdepth 1 -type d -iname '*WhiteSur*cursor*' -printf '%f\n' 2>/dev/null | head -n1 || true)"
-[[ -z "$CURSOR_NAME" ]] || gsettings set org.gnome.desktop.interface cursor-theme "$CURSOR_NAME"
+[[ -z "$CURSOR_NAME" ]] || gsettings set org.gnome.desktop.interface cursor-theme "$CURSOR_NAME" 2>/dev/null || true
 
-gsettings set org.gnome.shell enabled-extensions "['$EXT_UUID']"
+gsettings set org.gnome.shell enabled-extensions "['$EXT_UUID']" 2>/dev/null || true
 DOCK_SCHEMA='org.gnome.shell.extensions.dash-to-dock'
 dock_set() {
   local key="$1" value="$2"
   if gsettings --schemadir "$EXT_DIR/schemas" list-keys "$DOCK_SCHEMA" 2>/dev/null | grep -qx "$key"; then
-    gsettings --schemadir "$EXT_DIR/schemas" set "$DOCK_SCHEMA" "$key" "$value"
+    gsettings --schemadir "$EXT_DIR/schemas" set "$DOCK_SCHEMA" "$key" "$value" 2>/dev/null || true
   else
     echo "Skipping unsupported Dash to Dock setting: $key"
   fi
