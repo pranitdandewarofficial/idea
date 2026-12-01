@@ -4,7 +4,7 @@ set -Eeuo pipefail
 trap 'echo; echo "INSTALL FAILED at line $LINENO. Do not rerun blindly; inspect the error first."' ERR
 
 [[ $EUID -eq 0 ]] || { echo "Run from the Arch ISO as root."; exit 1; }
-[[ -d /sys/firmware/efi/efivars ]] || { echo "UEFI mode required. Reboot the USB in UEFI mode."; exit 1; }
+[[ -d /sys/firmware/efi ]] || { echo "UEFI mode required. Reboot the USB in UEFI mode."; exit 1; }
 command -v pacstrap >/dev/null || { echo "This script must run in the official Arch ISO."; exit 1; }
 ping -c 2 archlinux.org >/dev/null || { echo "Internet connection required."; exit 1; }
 
@@ -50,11 +50,9 @@ if findmnt -rn -S "$PROTECTED_HDD" >/dev/null || findmnt -rn -S "$PROTECTED_PART
   echo "STOP: Seagate HDD is mounted. Unmount it first; installer will not touch it."; exit 1
 fi
 
-read -r -p "New Linux username (lowercase): " USERNAME
-[[ "$USERNAME" =~ ^[a-z_][a-z0-9_-]*$ ]] || { echo "Invalid username."; exit 1; }
-read -r -p "Hostname [pranit-arch]: " HOSTNAME
-HOSTNAME="${HOSTNAME:-pranit-arch}"
-[[ "$HOSTNAME" =~ ^[a-zA-Z0-9][a-zA-Z0-9-]*$ ]] || { echo "Invalid hostname."; exit 1; }
+USERNAME="pranit"
+HOSTNAME="pranit-arch"
+echo "Automatic account setup: username=$USERNAME, hostname=$HOSTNAME."
 
 echo "Partitioning verified WD Green SSD: $TARGET"
 wipefs --all --force "$TARGET"
@@ -202,5 +200,5 @@ echo "===== INSTALL COMPLETE ====="
 echo "Installed Arch + KDE Plasma on verified WD Green SSD."
 echo "Seagate HDD was not formatted, mounted, or modified."
 echo "Remove USB and reboot. Log in as $USERNAME."
-echo "For WhiteSur styling and macOS-style dock, follow the post-install README."
+echo "WhiteSur setup will run automatically on first KDE login; check ~/pranit-first-login-setup.log if needed."
 echo "Run: reboot"
