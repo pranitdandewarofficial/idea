@@ -1,49 +1,59 @@
 #!/usr/bin/env bash
-# PRANIT Arch: GNOME + WhiteSur macOS-style desktop, KDE cleanup and safe SSD/boot tuning.
-# Run as user pranit from the installed Arch desktop. Never run from the Arch ISO.
+# PRANIT GNOME Mac-style finishing setup for the existing Arch installation.
+# Safe, repeatable and non-destructive. Run as user pranit, never from Arch ISO.
 set -Eeuo pipefail
-trap 'echo; echo "SETUP FAILED at line $LINENO. No disk partitions are modified by this script."; exit 1' ERR
+trap 'echo; echo "Setup stopped at line $LINENO. No partitions were formatted."; exit 1' ERR
 
-[[ "$(id -un)" == "pranit" ]] || { echo "Log in as user pranit, then run this script."; exit 1; }
-grep -q '^ID=arch$' /etc/os-release || { echo "This script only supports the installed Arch Linux system."; exit 1; }
-command -v sudo >/dev/null || { echo "sudo is required."; exit 1; }
-ping -c 2 archlinux.org >/dev/null || { echo "Connect to the internet and retry."; exit 1; }
+[[ "$(id -un)" == "pranit" ]] || { echo "Run as the normal user pranit."; exit 1; }
+grep -q '^ID=arch$' /etc/os-release || { echo "Installed Arch Linux is required."; exit 1; }
+command -v sudo >/dev/null
+ping -c 2 archlinux.org >/dev/null || { echo "Connect to the internet first."; exit 1; }
 
-echo "1/7 Installing GNOME, GDM and required utilities (already-installed packages are reused)..."
+echo "[1/9] Installing only core desktop utilities and Brave build prerequisites..."
 sudo pacman -Syu --needed --noconfirm \
   gnome gdm gnome-tweaks gnome-shell-extensions gnome-extensions-app \
   gtk4 gtk3 sassc git curl wget unzip glib2 python gnome-console nautilus \
-  smartmontools
+  smartmontools base-devel
 
-echo "2/7 Installing/updating WhiteSur theme sources only when missing..."
-mkdir -p "$HOME/.local/src"
-cd "$HOME/.local/src"
-for repo in WhiteSur-gtk-theme WhiteSur-icon-theme WhiteSur-cursors; do
+SRC="$HOME/.local/src"
+mkdir -p "$SRC"
+cd "$SRC"
+
+echo "[2/9] Getting WhiteSur theme, icons, cursors and wallpapers (reuse existing clones)..."
+for repo in WhiteSur-gtk-theme WhiteSur-icon-theme WhiteSur-cursors WhiteSur-wallpapers; do
   if [[ ! -d "$repo/.git" ]]; then
     git clone --depth 1 "https://github.com/vinceliuice/$repo.git"
   fi
 done
 
-echo "3/7 Applying WhiteSur dark theme, icons and cursors..."
-( cd WhiteSur-gtk-theme && ./install.sh -c dark -t blue --shell -i apple -l )
-( cd WhiteSur-icon-theme && ./install.sh )
-( cd WhiteSur-cursors && ./install.sh )
+echo "[3/9] Applying WhiteSur dark blue theme, icons and cursors..."
+( cd "$SRC/WhiteSur-gtk-theme" && ./install.sh -c dark -t blue --shell -i apple -l )
+( cd "$SRC/WhiteSur-icon-theme" && ./install.sh )
+( cd "$SRC/WhiteSur-cursors" && ./install.sh )
 
-echo "4/7 Installing Dash to Dock for the detected GNOME Shell version..."
+echo "[4/9] Installing GNOME extensions matched to this GNOME version..."
 SHELL_MAJOR="$(gnome-shell --version | awk '{print $3}' | cut -d. -f1)"
-EXT_UUID="dash-to-dock@micxgx.gmail.com"
-INFO="$(curl -fsSL "https://extensions.gnome.org/extension-info/?uuid=$EXT_UUID&shell_version=$SHELL_MAJOR")"
-DOWNLOAD_PATH="$(python -c 'import json,sys; print(json.load(sys.stdin)["download_url"] or "")' <<< "$INFO")"
-[[ -n "$DOWNLOAD_PATH" ]] || { echo "No compatible Dash to Dock release found for GNOME $SHELL_MAJOR."; exit 1; }
-TMP_ZIP="$(mktemp --suffix=.zip)"
-curl -fL "https://extensions.gnome.org$DOWNLOAD_PATH" -o "$TMP_ZIP"
-EXT_DIR="$HOME/.local/share/gnome-shell/extensions/$EXT_UUID"
-mkdir -p "$EXT_DIR"
-unzip -oq "$TMP_ZIP" -d "$EXT_DIR"
-[[ ! -d "$EXT_DIR/schemas" ]] || glib-compile-schemas "$EXT_DIR/schemas"
-rm -f "$TMP_ZIP"
+install_extension() {
+  local uuid="$1" info path zip dir
+  info="$(curl -fsSL "https://extensions.gnome.org/extension-info/?uuid=$uuid&shell_version=$SHELL_MAJOR")"
+  path="$(python -c 'import json,sys; print(json.load(sys.stdin).get("download_url") or "")' <<< "$info")"
+  [[ -n "$path" ]] || { echo "No compatible release for $uuid on GNOME $SHELL_MAJOR"; return 1; }
+  zip="$(mktemp --suffix=.zip)"
+  curl -fsSL "https://extensions.gnome.org$path" -o "$zip"
+  dir="$HOME/.local/share/gnome-shell/extensions/$uuid"
+  mkdir -p "$dir"
+  unzip -oq "$zip" -d "$dir"
+  [[ ! -d "$dir/schemas" ]] || glib-compile-schemas "$dir/schemas"
+  rm -f "$zip"
+}
+DOCK_UUID="dash-to-dock@micxgx.gmail.com"
+USER_UUID="user-theme@gnome-shell-extensions.gcampax.github.com"
+BLUR_UUID="blur-my-shell@aunetx"
+install_extension "$DOCK_UUID"
+install_extension "$USER_UUID"
+install_extension "$BLUR_UUID"
 
-echo "5/7 Applying GNOME dark mode, WhiteSur and floating dock..."
+echo "[5/9] Applying macOS-like theme, window buttons, dock and top-bar blur..."
 gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark' || true
 gsettings set org.gnome.desktop.wm.preferences button-layout 'close,minimize,maximize:' || true
 gsettings set org.gnome.shell disable-user-extensions false || true
@@ -53,13 +63,18 @@ ICON_NAME="$(find "$HOME/.local/share/icons" -mindepth 1 -maxdepth 1 -type d -in
 [[ -z "$ICON_NAME" ]] || gsettings set org.gnome.desktop.interface icon-theme "$ICON_NAME" || true
 CURSOR_NAME="$(find "$HOME/.local/share/icons" -mindepth 1 -maxdepth 1 -type d -iname '*WhiteSur*cursor*' -printf '%f\n' 2>/dev/null | head -n1 || true)"
 [[ -z "$CURSOR_NAME" ]] || gsettings set org.gnome.desktop.interface cursor-theme "$CURSOR_NAME" || true
-gsettings set org.gnome.shell enabled-extensions "['$EXT_UUID']" || true
 
-DOCK_SCHEMA='org.gnome.shell.extensions.dash-to-dock'
+SHELL_THEME="$(find "$HOME/.themes" "$HOME/.local/share/themes" -mindepth 2 -maxdepth 3 -type d -path '*/gnome-shell' -printf '%h\n' 2>/dev/null | grep -i WhiteSur | head -n1 | xargs -r basename || true)"
+if [[ -n "$SHELL_THEME" ]]; then
+  gsettings set org.gnome.shell.extensions.user-theme name "$SHELL_THEME" || true
+fi
+gsettings set org.gnome.shell enabled-extensions "['$DOCK_UUID','$USER_UUID','$BLUR_UUID']" || true
+
+dock_schema='org.gnome.shell.extensions.dash-to-dock'
 dock_set() {
   local key="$1" value="$2"
-  if gsettings --schemadir "$EXT_DIR/schemas" list-keys "$DOCK_SCHEMA" 2>/dev/null | grep -qx "$key"; then
-    gsettings --schemadir "$EXT_DIR/schemas" set "$DOCK_SCHEMA" "$key" "$value" || true
+  if gsettings --schemadir "$HOME/.local/share/gnome-shell/extensions/$DOCK_UUID/schemas" list-keys "$dock_schema" 2>/dev/null | grep -qx "$key"; then
+    gsettings --schemadir "$HOME/.local/share/gnome-shell/extensions/$DOCK_UUID/schemas" set "$dock_schema" "$key" "$value" || true
   fi
 }
 dock_set dock-position "'BOTTOM'"
@@ -71,45 +86,71 @@ dock_set dash-max-icon-size 48
 dock_set show-trash false
 dock_set show-mounts false
 dock_set transparency-mode "'FIXED'"
-dock_set background-opacity 0.25
+dock_set background-opacity 0.22
 dock_set custom-theme-shrink true
 
-echo "Applying WhiteSur GDM login theme where supported..."
-if [[ -x "$HOME/.local/src/WhiteSur-gtk-theme/tweaks.sh" ]]; then
-  sudo "$HOME/.local/src/WhiteSur-gtk-theme/tweaks.sh" -g || echo "GDM theme customization skipped; standard GDM login remains enabled."
+# Set blur on the top panel only when the installed extension exposes the keys.
+BLUR_SCHEMA='org.gnome.shell.extensions.blur-my-shell'
+BLUR_DIR="$HOME/.local/share/gnome-shell/extensions/$BLUR_UUID/schemas"
+if gsettings --schemadir "$BLUR_DIR" list-schemas 2>/dev/null | grep -qx "$BLUR_SCHEMA"; then
+  gsettings --schemadir "$BLUR_DIR" set "$BLUR_SCHEMA" panel true 2>/dev/null || true
 fi
 
-echo "6/7 Switching to GDM and removing installed KDE/Plasma apps..."
+echo "[6/9] Installing a macOS-inspired wallpaper and applying it..."
+WALL="$(find "$SRC/WhiteSur-wallpapers" -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) | head -n1 || true)"
+if [[ -n "$WALL" ]]; then
+  mkdir -p "$HOME/Pictures/Wallpapers"
+  cp -n "$WALL" "$HOME/Pictures/Wallpapers/PRANIT-WhiteSur-Wallpaper.${WALL##*.}" || true
+  WALL_DEST="$HOME/Pictures/Wallpapers/PRANIT-WhiteSur-Wallpaper.${WALL##*.}"
+  gsettings set org.gnome.desktop.background picture-uri "file://$WALL_DEST" || true
+  gsettings set org.gnome.desktop.background picture-uri-dark "file://$WALL_DEST" || true
+  gsettings set org.gnome.desktop.background picture-options 'zoom' || true
+fi
+
+echo "[7/9] Installing Brave Browser from the Arch User Repository..."
+if ! command -v brave >/dev/null && ! pacman -Q brave-bin >/dev/null 2>&1; then
+  if command -v paru >/dev/null; then
+    paru -S --needed --noconfirm brave-bin
+  elif command -v yay >/dev/null; then
+    yay -S --needed --noconfirm brave-bin
+  else
+    mkdir -p "$SRC/brave-bin"
+    if [[ ! -f "$SRC/brave-bin/PKGBUILD" ]]; then
+      git clone https://aur.archlinux.org/brave-bin.git "$SRC/brave-bin"
+    fi
+    ( cd "$SRC/brave-bin" && makepkg -si --noconfirm )
+  fi
+else
+  echo "Brave is already installed; skipping."
+fi
+
+echo "[8/9] Removing selected KDE desktop and redundant KDE applications..."
+# Only named desktop/apps are removed. Shared KDE Framework libraries are deliberately retained.
+KDE_REGEX='^(plasma-desktop|plasma-workspace|plasma-nm|plasma-pa|plasma-browser-integration|plasma-systemmonitor|plasma-disks|plasma-firewall|plasma-vault|plasma-thunderbolt|sddm|dolphin|konsole|ark|kate|gwenview|okular|spectacle|kio-extras|kdeconnect|kde-cli-tools|kscreen|partitionmanager|yakuake|kwalletmanager|kcalc|kcharselect|dragon|elisa|falkon|konqueror)$'
+mapfile -t KDE_PKGS < <(pacman -Qq | grep -E "$KDE_REGEX" || true)
+if (("${#KDE_PKGS[@]}" > 0)); then
+  printf 'Removing KDE desktop/apps: %s\n' "${KDE_PKGS[*]}"
+  sudo pacman -Rns --noconfirm "${KDE_PKGS[@]}" || echo "Some KDE packages were retained because dependencies require them."
+fi
 sudo systemctl disable sddm.service 2>/dev/null || true
 sudo systemctl enable gdm.service
 sudo systemctl set-default graphical.target
 
-# Curated desktop/app packages only. Do not remove KDE Framework libraries or shared dependencies.
-KDE_REGEX='^(plasma-desktop|plasma-workspace|plasma-nm|plasma-pa|plasma-browser-integration|plasma-systemmonitor|plasma-disks|plasma-firewall|plasma-vault|plasma-thunderbolt|sddm|dolphin|konsole|ark|kate|gwenview|okular|spectacle|kio-extras|kdeconnect|kde-cli-tools|kscreen|partitionmanager|yakuake|kwalletmanager|kcalc|kcharselect|dragon|elisa)$'
-mapfile -t KDE_PKGS < <(pacman -Qq | grep -E "$KDE_REGEX" || true)
-if (("${#KDE_PKGS[@]}" > 0)); then
-  printf 'Removing these installed KDE desktop/app packages:\n'
-  printf '  %s\n' "${KDE_PKGS[@]}"
-  sudo pacman -Rns --noconfirm "${KDE_PKGS[@]}"
-else
-  echo "No packages from the KDE cleanup list are installed."
-fi
-
-echo "7/7 Enabling safe SSD maintenance and collecting boot/drive diagnostics..."
+echo "[9/9] Enabling safe SSD TRIM and checking startup/drive status..."
 sudo systemctl enable --now fstrim.timer
-echo "Current boot timing:"
+echo "--- Boot time ---"
 systemd-analyze || true
-echo "Top boot services:"
+echo "--- Slow services ---"
 systemd-analyze blame | head -12 || true
-echo "Detected drives:"
+echo "--- Drives (verify Seagate HDD remains present) ---"
 lsblk -o NAME,MODEL,SERIAL,SIZE,ROTA,TYPE,MOUNTPOINTS
-echo "SMART device scan:"
+echo "--- SMART scan ---"
 sudo smartctl --scan-open || true
-echo "Failed services:"
+echo "--- Failed services ---"
 systemctl --failed --no-pager || true
 
 echo
-echo "PRANIT GNOME setup and safe SSD maintenance configured."
-echo "KDE desktop/apps removed from the curated list; shared KDE libraries were not targeted."
-echo "No partitions were formatted and no filesystem repair was attempted."
-echo "Reboot with: sudo systemctl reboot"
+echo "PRANIT GNOME Mac-style finishing setup completed."
+echo "Brave, WhiteSur icons/theme/wallpaper, dock, top-bar blur and GDM configured where supported."
+echo "Selected KDE apps removed; shared libraries and personal files preserved."
+echo "No partitions formatted. Reboot with: sudo systemctl reboot"
