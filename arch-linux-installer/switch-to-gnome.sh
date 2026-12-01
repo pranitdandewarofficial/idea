@@ -55,6 +55,8 @@ install_extension "$USER_UUID"
 install_extension "$BLUR_UUID"
 
 echo "[5/9] Applying macOS-like theme, window buttons, dock and top-bar blur..."
+# Keep native GNOME animations enabled; avoid heavy animation add-ons on Intel UHD 630.
+gsettings set org.gnome.desktop.interface enable-animations true || true
 gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark' || true
 gsettings set org.gnome.desktop.wm.preferences button-layout 'close,minimize,maximize:' || true
 gsettings set org.gnome.shell disable-user-extensions false || true
@@ -89,6 +91,10 @@ dock_set show-mounts false
 dock_set transparency-mode "'FIXED'"
 dock_set background-opacity 0.22
 dock_set custom-theme-shrink true
+dock_set animation-time 0.22
+dock_set animate-show-apps true
+dock_set autohide-in-fullscreen true
+dock_set show-apps-at-top false
 
 # Set blur on the top panel only when the installed extension exposes the keys.
 BLUR_SCHEMA='org.gnome.shell.extensions.blur-my-shell'
