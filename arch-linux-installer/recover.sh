@@ -1,36 +1,41 @@
 #!/usr/bin/env bash
-# Recover PRANIT Arch install after the interactive password step failed.
+# Recover the existing PRANIT Arch install with automatic KDE login; never repartition.
 set -Eeuo pipefail
 trap 'echo "RECOVERY FAILED at line $LINENO. Keep the USB booted and share this error."' ERR
 
 [[ $EUID -eq 0 ]] || { echo "Run as root from the Arch ISO."; exit 1; }
-command -v arch-chroot >/dev/null || { echo "This must run from the Arch ISO."; exit 1; }
-mountpoint -q /mnt || { echo "/mnt is not mounted. Stop; do not repartition."; exit 1; }
-mountpoint -q /mnt/boot || { echo "/mnt/boot (EFI) is not mounted. Stop; do not repartition."; exit 1; }
-[[ -f /mnt/etc/arch-release ]] || { echo "No Arch installation found at /mnt."; exit 1; }
-id -u pranit >/dev/null 2>&1 && echo "Live ISO user check is irrelevant; checking installed system..."
-arch-chroot /mnt id pranit >/dev/null 2>&1 || { echo "Installed user pranit not found; stop and share this screen."; exit 1; }
+command -v arch-chroot >/dev/null || { echo "Boot the official Arch ISO first."; exit 1; }
+mountpoint -q /mnt || { echo "/mnt is not mounted. Stop."; exit 1; }
+mountpoint -q /mnt/boot || { echo "/mnt/boot is not mounted. Stop."; exit 1; }
+[[ -f /mnt/etc/arch-release ]] || { echo "Arch installation not found at /mnt."; exit 1; }
+arch-chroot /mnt id pranit >/dev/null 2>&1 || { echo "Installed user pranit not found."; exit 1; }
 
 ROOT_SOURCE="$(findmnt -no SOURCE /mnt | sed 's/\[.*//')"
 ROOT_UUID="$(blkid -s UUID -o value "$ROOT_SOURCE")"
 [[ -n "$ROOT_UUID" ]] || { echo "Could not identify installed Btrfs root UUID."; exit 1; }
 
-echo "Set the password for user pranit. Type it twice carefully; characters will not appear."
-arch-chroot /mnt passwd pranit
-echo "Set the root password. Type it twice carefully."
-arch-chroot /mnt passwd
+# Generate an undisclosed random account password so SDDM can autologin safely.
+# User does not need to type or know it. sudo is configured for passwordless use.
+RANDOM_PASS="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+printf 'pranit:%s\n' "$RANDOM_PASS" | arch-chroot /mnt chpasswd
+unset RANDOM_PASS
 
 arch-chroot /mnt /bin/bash -s -- "$ROOT_UUID" <<'CHROOT'
 set -Eeuo pipefail
 ROOT_UUID="$1"
-grep -q '^%wheel ALL=(ALL:ALL) ALL$' /etc/sudoers.d/10-wheel 2>/dev/null || echo '%wheel ALL=(ALL:ALL) ALL' > /etc/sudoers.d/10-wheel
-chmod 440 /etc/sudoers.d/10-wheel
+usermod -aG wheel,audio,video,storage pranit
+install -d -m 0755 /etc/sudoers.d /etc/sddm.conf.d
+echo '%wheel ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/10-wheel-nopasswd
+chmod 440 /etc/sudoers.d/10-wheel-nopasswd
 
-systemctl enable NetworkManager
-systemctl enable sddm
-systemctl enable bluetooth
-systemctl enable power-profiles-daemon
-systemctl enable cups
+cat > /etc/sddm.conf.d/autologin.conf <<'EOF'
+[Autologin]
+User=pranit
+Session=plasma
+Relogin=false
+EOF
+
+systemctl enable NetworkManager sddm bluetooth power-profiles-daemon cups
 
 bootctl --esp-path=/boot install
 mkdir -p /boot/loader/entries
@@ -83,5 +88,5 @@ chown -R pranit:pranit /home/pranit/.local /home/pranit/.config
 CHROOT
 
 echo
-echo "RECOVERY COMPLETE. No partitions were changed or formatted."
-echo "Reboot with: reboot"
+echo "RECOVERY COMPLETE. Automatic KDE login for pranit is configured."
+echo "No partitions were changed or formatted. Reboot with: reboot"
