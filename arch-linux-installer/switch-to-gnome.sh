@@ -41,6 +41,7 @@ curl -fL "https://extensions.gnome.org$DOWNLOAD_PATH" -o "$TMP_ZIP"
 EXT_DIR="$HOME/.local/share/gnome-shell/extensions/$EXT_UUID"
 mkdir -p "$EXT_DIR"
 unzip -oq "$TMP_ZIP" -d "$EXT_DIR"
+[[ ! -d "$EXT_DIR/schemas" ]] || glib-compile-schemas "$EXT_DIR/schemas"
 rm -f "$TMP_ZIP"
 
 echo "Step 4/5: Applying macOS-like GNOME appearance..."
