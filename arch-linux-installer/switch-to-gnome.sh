@@ -3,7 +3,6 @@
 # Run as user pranit from the installed KDE desktop, not from Arch ISO.
 set -Euo pipefail
 set +e
-trap 'echo; echo "SETUP STOPPED at line $LINENO. No disk partitions were changed."; exit 1' ERR
 
 [[ "$(id -un)" == "pranit" ]] || { echo "Log in as pranit first."; exit 1; }
 grep -q '^ID=arch$' /etc/os-release || { echo "This script only runs on installed Arch Linux."; exit 1; }
