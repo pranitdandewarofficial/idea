@@ -131,14 +131,18 @@ else
   echo "Brave is already installed; skipping."
 fi
 
-echo "[8/9] Removing selected KDE desktop and redundant KDE applications..."
-# Only named desktop/apps are removed. Shared KDE Framework libraries are deliberately retained.
-KDE_REGEX='^(plasma-desktop|plasma-workspace|plasma-nm|plasma-pa|plasma-browser-integration|plasma-systemmonitor|plasma-disks|plasma-firewall|plasma-vault|plasma-thunderbolt|sddm|dolphin|konsole|ark|kate|gwenview|okular|spectacle|kio-extras|kdeconnect|kde-cli-tools|kscreen|partitionmanager|yakuake|kwalletmanager|kcalc|kcharselect|dragon|elisa|falkon|konqueror)$'
+echo "[8/9] Removing installed KDE/Plasma desktop components and common KDE user apps..."
+# Remove the Plasma session and end-user apps only. Keep shared Qt/KDE Framework libraries.
+KDE_REGEX='^(plasma-meta|plasma-desktop|plasma-workspace|plasma-nm|plasma-pa|plasma-browser-integration|plasma-systemmonitor|plasma-disks|plasma-firewall|plasma-vault|plasma-thunderbolt|plasma-welcome|sddm|sddm-kcm|dolphin|konsole|ark|kate|gwenview|okular|spectacle|kio-extras|kdeconnect|kde-cli-tools|kscreen|partitionmanager|yakuake|kwalletmanager|kcalc|kcharselect|dragon|elisa|falkon|konqueror|kfind|kruler|kamoso|korganizer|kontact|kmail|kaddressbook|akregator|konversation|krdc|krfb|filelight|kde-gtk-config)$'
 mapfile -t KDE_PKGS < <(pacman -Qq | grep -E "$KDE_REGEX" || true)
 if (("${#KDE_PKGS[@]}" > 0)); then
-  printf 'Removing KDE desktop/apps: %s\n' "${KDE_PKGS[*]}"
-  sudo pacman -Rns --noconfirm "${KDE_PKGS[@]}" || echo "Some KDE packages were retained because dependencies require them."
+  printf 'Removing selected KDE desktop/apps:\\n'
+  printf '  %s\\n' "${KDE_PKGS[@]}"
+  sudo pacman -Rns --noconfirm "${KDE_PKGS[@]}" || echo "Pacman retained packages needed by other installed software."
+else
+  echo "No selected KDE desktop/apps are installed."
 fi
+echo "Shared Qt/KDE Framework libraries are intentionally preserved."
 sudo systemctl disable sddm.service 2>/dev/null || true
 sudo systemctl enable gdm.service
 sudo systemctl set-default graphical.target
