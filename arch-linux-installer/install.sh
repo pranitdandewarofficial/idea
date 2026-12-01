@@ -155,9 +155,46 @@ initrd /initramfs-linux.img
 options root=UUID=$ROOT_UUID rw rootflags=subvol=@
 EOF
 
-# Install Brave from Flathub system-wide; this does not use an AUR helper.
-flatpak remote-add --system --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-flatpak install --system --noninteractive -y flathub com.brave.Browser
+# Defer per-user Flatpak and desktop theming until the first KDE login.
+# Flatpak system helpers require a running user session on many systems.
+install -d -m 0755 "/home/$USERNAME/.local/bin" "/home/$USERNAME/.config/autostart"
+cat > "/home/$USERNAME/.local/bin/pranit-first-login.sh" <<'FIRSTLOGIN'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+LOG="$HOME/pranit-first-login-setup.log"
+exec > >(tee -a "$LOG") 2>&1
+trap 'echo "First-login setup stopped at line $LINENO. See $LOG"' ERR
+
+flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+flatpak install --user --noninteractive -y flathub com.brave.Browser
+
+mkdir -p "$HOME/.local/src"
+cd "$HOME/.local/src"
+if [[ ! -d WhiteSur-kde ]]; then git clone --depth 1 https://github.com/vinceliuice/WhiteSur-kde.git; fi
+if [[ ! -d WhiteSur-icon-theme ]]; then git clone --depth 1 https://github.com/vinceliuice/WhiteSur-icon-theme.git; fi
+if [[ ! -d WhiteSur-cursors ]]; then git clone --depth 1 https://github.com/vinceliuice/WhiteSur-cursors.git; fi
+
+# Upstream installers use their default options; theme application can be adjusted in KDE settings.
+( cd WhiteSur-kde && ./install.sh ) || echo "WhiteSur KDE theme installer needs manual review; see upstream README."
+( cd WhiteSur-icon-theme && ./install.sh ) || echo "WhiteSur icon installer needs manual review; see upstream README."
+( cd WhiteSur-cursors && ./install.sh ) || echo "WhiteSur cursor installer needs manual review; see upstream README."
+
+kwriteconfig6 --file kdeglobals --group General --key ColorScheme BreezeDark || true
+kwriteconfig6 --file kdeglobals --group Icons --key Theme WhiteSur || true
+
+rm -f "$HOME/.config/autostart/pranit-first-login.desktop"
+echo "First-login setup finished. Log: $LOG"
+FIRSTLOGIN
+chmod 0755 "/home/$USERNAME/.local/bin/pranit-first-login.sh"
+cat > "/home/$USERNAME/.config/autostart/pranit-first-login.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=PRANIT First Login Setup
+Exec=/home/$USERNAME/.local/bin/pranit-first-login.sh
+Terminal=true
+X-KDE-autostart-after=panel
+EOF
+chown -R "$USERNAME:$USERNAME" "/home/$USERNAME/.local" "/home/$USERNAME/.config"
 CHROOT
 
 echo
