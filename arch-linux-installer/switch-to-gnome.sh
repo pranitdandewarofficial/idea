@@ -10,10 +10,10 @@ command -v sudo >/dev/null || { echo "sudo is required."; exit 1; }
 ping -c 2 archlinux.org >/dev/null || { echo "Connect to the internet, then retry."; exit 1; }
 
 echo "1/6 Installing the GNOME desktop and only the required setup utilities..."
-sudo pacman -Syu --needed --noconfirm \
+sudo pacman -Syu --needed --noconfirm -- \
   gnome-shell gnome-session gnome-control-center gnome-settings-daemon \
   gdm gnome-tweaks gnome-shell-extensions gnome-extensions-app \
-  gtk4 gtk3 sassc gtk-engine-murrine git curl wget unzip glib2
+  gtk4 gtk3 sassc git curl wget unzip glib2 python gnome-console nautilus
 
 echo "2/6 Downloading the WhiteSur theme sources (only if not already present)..."
 mkdir -p "$HOME/.local/src"
