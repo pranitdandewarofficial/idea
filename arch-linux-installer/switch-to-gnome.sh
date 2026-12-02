@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # PRANIT | Existing Arch -> clean GNOME core + KDE removal.
-# No backup created. No disk/partition/home deletion. Brave package/profile protected.
+# No backup created. No disk/partition/home deletion. Brave is untouched.
 set -Eeuo pipefail
 trap 'echo; echo "STOPPED at line $LINENO. No dependency bypass was used."; exit 1' ERR
 [[ "$(id -un)" == "pranit" ]] || { echo "Run as user pranit, not root."; exit 1; }
@@ -80,15 +80,7 @@ if (("${#TARGETS[@]}" > 0)); then
   sudo pacman -Rns --noconfirm "${TARGETS[@]}"
 fi
 
-echo "[4/4] Remove only newly orphaned dependency packages..."
-mapfile -t ORPHANS < <(pacman -Qdtq 2>/dev/null || true)
-SAFE=()
-for p in "${ORPHANS[@]}"; do
-  case " ${BRAVE[*]} " in *" $p "*) continue ;; esac
-  SAFE+=("$p")
-done
-(("${#SAFE[@]}" == 0)) || sudo pacman -Rns --noconfirm "${SAFE[@]}"
-
+echo "[4/4] Skip global orphan cleanup to protect unrelated applications and dependencies..."
 sudo systemctl enable gdm.service
 sudo systemctl set-default graphical.target
 echo "GDM: $(systemctl is-active gdm.service 2>/dev/null || true)"
