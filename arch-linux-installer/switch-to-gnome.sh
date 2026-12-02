@@ -13,7 +13,7 @@ echo "[1/9] Installing only core desktop utilities and Brave build prerequisites
 sudo pacman -Syu --needed --noconfirm \
   gnome-shell gnome-session gnome-control-center gnome-settings-daemon gdm \
   gnome-keyring xdg-desktop-portal-gnome gnome-tweaks gnome-shell-extensions gnome-extensions-app \
-  gtk4 gtk3 sassc git curl wget unzip glib2 python gnome-console nautilus \
+  gtk4 gtk3 sassc git curl wget unzip glib2 python gnome-console gnome-terminal nautilus \
   smartmontools base-devel
 
 SRC="$HOME/.local/src"
@@ -172,6 +172,14 @@ systemd-analyze critical-chain || true
 echo "--- Drive health (read-only check) ---"
 lsblk -o NAME,MODEL,SERIAL,SIZE,ROTA,TYPE,MOUNTPOINTS
 sudo smartctl --scan-open || true
+# Read SMART data only from the previously identified WD Green SSD; never write to a disk.
+SSD_DEV="$(lsblk -dnpo NAME,MODEL,SERIAL | awk '$2=="WDC" || $0 ~ /233108A0076A/ {print $1; exit}')"
+if [[ -n "$SSD_DEV" ]]; then
+  echo "--- WD Green SSD SMART report (read-only) ---"
+  sudo smartctl -a "$SSD_DEV" || true
+else
+  echo "WD Green serial 233108A0076A not found; skipping targeted SMART read."
+fi
 echo "--- Failed services ---"
 systemctl --failed --no-pager || true
 
