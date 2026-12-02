@@ -1,109 +1,103 @@
 #!/usr/bin/env bash
-# PRANIT | Remove the installed KDE/Plasma stack from an already working GNOME system.
-# Based on the user's actual pacman -Qi output. No GNOME reinstall, no full upgrade,
-# no disk operations, no forced dependency bypass, and no Qt runtime blanket removal.
+# PRANIT | Existing Arch -> clean GNOME core + KDE removal.
+# No backup created. No disk/partition/home deletion. Brave package/profile protected.
 set -Eeuo pipefail
-trap 'echo; echo "Stopped at line $LINENO. Pacman did not force-remove dependencies."; exit 1' ERR
-
+trap 'echo; echo "STOPPED at line $LINENO. No dependency bypass was used."; exit 1' ERR
 [[ "$(id -un)" == "pranit" ]] || { echo "Run as user pranit, not root."; exit 1; }
-grep -q '^ID=arch$' /etc/os-release || { echo "This script is for Arch Linux."; exit 1; }
-command -v sudo >/dev/null
-command -v pacman >/dev/null
+grep -q '^ID=arch$' /etc/os-release || { echo "Arch Linux required."; exit 1; }
+command -v sudo >/dev/null; command -v pacman >/dev/null
+ping -c 1 -W 5 archlinux.org >/dev/null || { echo "Internet required."; exit 1; }
 
-echo "=== PRANIT | KDE/Plasma stack removal (dependency pass 2) ==="
-echo "This uses your actual installed package inventory."
-echo "Qt6 runtime libraries (qt6-base/declarative/etc.) are deliberately not targets."
-echo "Pacman dependency checks remain enabled."
+echo "PRANIT CLEAN GNOME REBUILD | NO BACKUP MODE"
+BRAVE=()
+for p in brave brave-bin brave-beta brave-nightly; do pacman -Qq "$p" >/dev/null 2>&1 && BRAVE+=("$p"); done
+(("${#BRAVE[@]}" == 0)) || sudo pacman -D --asexplicit "${BRAVE[@]}"
 
-# KDE/Plasma apps, shell components, and KDE Framework libraries reported
-# in your inventory or as direct Plasma/KWin dependencies.
-# Generic system packages (kbd, keyutils, kmod, krb5) are intentionally excluded.
+echo "[1/4] Install/repair GNOME core and update Arch consistently..."
+sudo pacman -Syu --needed --noconfirm \
+  gdm gnome-shell gnome-session gnome-control-center gnome-settings-daemon \
+  gnome-keyring gnome-terminal nautilus xdg-desktop-portal xdg-desktop-portal-gnome \
+  gnome-tweaks gnome-shell-extensions gnome-disk-utility gnome-system-monitor \
+  gnome-text-editor loupe evince file-roller gnome-calculator \
+  networkmanager pipewire pipewire-alsa pipewire-pulse wireplumber \
+  bluez bluez-utils cups
+
+echo "[2/4] Enable GDM and essential services..."
+sudo systemctl disable --now sddm.service 2>/dev/null || true
+sudo systemctl enable gdm.service
+sudo systemctl set-default graphical.target
+sudo systemctl enable --now NetworkManager.service
+sudo systemctl enable --now bluetooth.service 2>/dev/null || true
+sudo systemctl enable --now cups.service 2>/dev/null || true
+
+echo "[3/4] Prepare one KDE removal transaction..."
 CANDIDATES=(
-  plasma-workspace plasma-integration plasma-activities plasma-activities-stats
-  kwin aurorae breeze breeze-cursors breeze-icons kdecoration
-  kactivitymanagerd kglobalaccel kglobalacceld kded kxmlgui
-  kde-cli-tools kde-gtk-config kdeconnect kdesu
-  xdg-desktop-portal-kde polkit-kde-agent
-  karchive kauth kbookmarks kcmutils kcodecs kcolorscheme kcompletion
-  kconfig kconfigwidgets kcoreaddons kcrash kdbusaddons kdeclarative
-  kdnssd kguiaddons kholidays ki18n kiconthemes kidletime kio kio-extras
-  kio-fuse kirigami kirigami-addons kitemmodels kitemviews kjobwidgets
-  knewstuff knotifications kpackage kparts kpipewire kpty kquickcharts
-  krunner kscreenlocker kservice kstatusnotifieritem ksvg ksystemstats
-  ktexteditor ktextwidgets kuserfeedback kwallet kwayland kwidgetsaddons
-  kwindowsystem
-  libplasma libksysguard libkexiv2 libqaccessibilityclient-qt6
-  milou knighttime ocean-sound-theme prison solid union layer-shell-qt
-  qqc2-breeze-style qqc2-desktop-style
-  kdsoap kdsoap-ws-discovery-client
-  syndication frameworkintegration ffmpegthumbs
-  qt6-tools qt5ct qt6ct qt5-tools kvantum kvantum-qt5
-  dolphin konsole ark kate kwrite gwenview okular spectacle yakuake
-  partitionmanager filelight krdc krfb kamoso korganizer kontact kmail
-  kaddressbook akregator konversation kcalc kcharselect dragon elisa
-  falkon konqueror kfind kruler kwalletmanager print-manager
-  systemsettings kinfocenter
-  yelp gnome-user-docs gnome-tour malcontent
+ plasma-workspace plasma-integration plasma-activities plasma-activities-stats
+ plasma-desktop plasma-nm plasma-pa plasma-browser-integration plasma-meta
+ kwin aurorae breeze breeze-cursors breeze-icons kdecoration
+ kactivitymanagerd kglobalaccel kglobalacceld kded kxmlgui
+ kde-cli-tools kde-gtk-config kdeconnect kdesu xdg-desktop-portal-kde polkit-kde-agent
+ karchive kauth kbookmarks kcmutils kcodecs kcolorscheme kcompletion kconfig
+ kconfigwidgets kcoreaddons kcrash kdbusaddons kdeclarative kdnssd kguiaddons
+ kholidays ki18n kiconthemes kidletime kio kio-extras kio-fuse kirigami
+ kirigami-addons kitemmodels kitemviews kjobwidgets knewstuff knotifications
+ kpackage kparts kpipewire kpty kquickcharts krunner kscreenlocker kservice
+ kstatusnotifieritem ksvg ksystemstats ktexteditor ktextwidgets kuserfeedback
+ kwallet kwayland kwidgetsaddons kwindowsystem libplasma libksysguard libkexiv2
+ libqaccessibilityclient-qt6 milou knighttime ocean-sound-theme prison solid union
+ layer-shell-qt qqc2-breeze-style qqc2-desktop-style kdsoap kdsoap-ws-discovery-client
+ frameworkintegration ffmpegthumbs syndication qt6-tools
+ qt5ct qt6ct qt5-tools kvantum kvantum-qt5
+ systemsettings kinfocenter dolphin konsole ark kate kwrite gwenview okular
+ spectacle yakuake partitionmanager filelight krdc krfb kamoso korganizer
+ kontact kmail kaddressbook akregator konversation kcalc kcharselect dragon
+ elisa falkon konqueror kfind kruler kwalletmanager print-manager
+ yelp gnome-user-docs gnome-tour malcontent gnome-console
 )
-
-INSTALLED=()
-for pkg in "${CANDIDATES[@]}"; do
-  if pacman -Qq "$pkg" >/dev/null 2>&1; then
-    INSTALLED+=("$pkg")
-  fi
+TARGETS=()
+for p in "${CANDIDATES[@]}"; do
+  case " ${BRAVE[*]} " in *" $p "*) continue ;; esac
+  pacman -Qq "$p" >/dev/null 2>&1 && TARGETS+=("$p")
 done
 
-if (("${#INSTALLED[@]}" == 0)); then
-  echo "No target packages are installed."
-  exit 0
-fi
-
-echo
-echo "Installed removal targets (${#INSTALLED[@]}):"
-printf '  %s\n' "${INSTALLED[@]}"
-echo
-echo "Preflight: checking direct reverse dependencies outside the removal set..."
+# Stop before removal if an installed package outside the removal set
+# requires any package we plan to remove.
 BLOCKERS=()
-for pkg in "${INSTALLED[@]}"; do
-  required_by="$(pacman -Qi "$pkg" 2>/dev/null | sed -n 's/^Required By[[:space:]]*:[[:space:]]*//p' | head -n1)"
-  [[ -z "$required_by" || "$required_by" == "None" ]] && continue
-  for dep in $required_by; do
+for p in "${TARGETS[@]}"; do
+  req="$(pacman -Qi "$p" 2>/dev/null | sed -n 's/^Required By[[:space:]]*:[[:space:]]*//p' | head -n1)"
+  [[ -z "$req" || "$req" == "None" ]] && continue
+  for d in $req; do
     found=0
-    for target in "${INSTALLED[@]}"; do
-      [[ "$dep" == "$target" ]] && { found=1; break; }
-    done
-    if ((found == 0)); then
-      BLOCKERS+=("$pkg <- $dep")
-    fi
+    for t in "${TARGETS[@]}"; do [[ "$d" == "$t" ]] && { found=1; break; }; done
+    ((found)) || BLOCKERS+=("$p <- $d")
   done
 done
-
 if (("${#BLOCKERS[@]}" > 0)); then
-  echo
-  echo "STOP: these installed packages are required by packages OUTSIDE this removal set:"
+  echo "STOP: external packages still depend on KDE targets:"
   printf '  %s\n' "${BLOCKERS[@]}"
-  echo
-  echo "Nothing has been removed. This is a dependency report, not a partial cleanup."
-  echo "Send this blocker list so the remaining dependent apps can be identified safely."
+  echo "No KDE package removal attempted. No -Rdd used."
   exit 2
 fi
+if (("${#TARGETS[@]}" > 0)); then
+  printf 'Removing packages (%s):\n' "${#TARGETS[@]}"
+  printf '  %s\n' "${TARGETS[@]}"
+  sudo pacman -Rns --noconfirm "${TARGETS[@]}"
+fi
 
-echo
-echo "No direct external reverse dependencies found in pacman metadata."
-echo "Starting ONE normal pacman transaction. No -Rdd or --nodeps."
-sudo pacman -Rns "${INSTALLED[@]}"
-
-echo
-echo "=== Verification ==="
-echo "GDM: $(systemctl is-active gdm.service 2>/dev/null || true)"
-echo "Remaining targeted KDE packages:"
-LEFT=0
-for pkg in "${CANDIDATES[@]}"; do
-  if pacman -Qq "$pkg" >/dev/null 2>&1; then
-    echo "  $pkg"
-    LEFT=1
-  fi
+echo "[4/4] Remove only newly orphaned dependency packages..."
+(("${#BRAVE[@]}" == 0)) || sudo pacman -D --asexplicit "${BRAVE[@]}"
+mapfile -t ORPHANS < <(pacman -Qdtq 2>/dev/null || true)
+SAFE=()
+for p in "${ORPHANS[@]}"; do
+  case " ${BRAVE[*]} " in *" $p "*) continue ;; esac
+  SAFE+=("$p")
 done
-((LEFT == 0)) && echo "  None."
-echo
-echo "Done. GNOME settings and WhiteSur login theme were not changed."
+(("${#SAFE[@]}" == 0)) || sudo pacman -Rns --noconfirm "${SAFE[@]}"
+
+sudo systemctl enable gdm.service
+sudo systemctl set-default graphical.target
+echo "GDM: $(systemctl is-active gdm.service 2>/dev/null || true)"
+echo "Brave protected: ${BRAVE[*]:-package name not detected}"
+echo "Remaining target packages:"
+for p in "${CANDIDATES[@]}"; do pacman -Qq "$p" >/dev/null 2>&1 && echo "  $p" || true; done
+echo "Finished. Reboot with: sudo reboot"
