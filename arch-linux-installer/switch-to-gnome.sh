@@ -5,8 +5,9 @@ set -Eeuo pipefail
 trap 'echo; echo "STOPPED at line $LINENO. No dependency bypass was used."; exit 1' ERR
 [[ "$(id -un)" == "pranit" ]] || { echo "Run as user pranit, not root."; exit 1; }
 grep -q '^ID=arch$' /etc/os-release || { echo "Arch Linux required."; exit 1; }
-command -v sudo >/dev/null; command -v pacman >/dev/null
-ping -c 1 -W 5 archlinux.org >/dev/null || { echo "Internet required."; exit 1; }
+command -v sudo >/dev/null
+command -v pacman >/dev/null
+command -v systemctl >/dev/null
 
 echo "PRANIT CLEAN GNOME REBUILD | NO BACKUP MODE"
 # Brave was downloaded separately. This script does not query or modify Brave.
@@ -87,4 +88,5 @@ echo "GDM: $(systemctl is-active gdm.service 2>/dev/null || true)"
 echo "Brave: not queried or modified by this script"
 echo "Remaining target packages:"
 for p in "${CANDIDATES[@]}"; do pacman -Qq "$p" >/dev/null 2>&1 && echo "  $p" || true; done
-echo "Finished. Reboot with: sudo reboot"
+echo "Finished. KDE packages with other installed dependents were safely retained if any blocker was reported."
+echo "Reboot with: sudo reboot"
