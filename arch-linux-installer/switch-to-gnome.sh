@@ -1,31 +1,32 @@
 #!/usr/bin/env bash
-# PRANIT | Post-GNOME cleanup + restore the colourful WhiteSur GDM login wallpaper.
-# Run as the normal desktop user "pranit" on Arch Linux.
-# This script intentionally does NOT reinstall/configure GNOME or upgrade Arch.
-# It does NOT inspect, mount, format, or modify any disk or personal files.
+# PRANIT | Final dependency-aware KDE/extra-app cleanup.
+# The WhiteSur GDM wallpaper was already installed successfully in the previous run.
+# This pass only removes the remaining unwanted app stack in ONE pacman transaction.
+# It does not reinstall GNOME, change GNOME settings, upgrade Arch, or touch disks/files.
 set -Eeuo pipefail
-trap 'echo; echo "ERROR at line $LINENO. Read the pacman/theme message above."; exit 1' ERR
+trap 'echo; echo "Cleanup transaction stopped at line $LINENO. No forced dependency removal was used."; exit 1' ERR
 
 [[ "$(id -un)" == "pranit" ]] || { echo "Run as user pranit, not root."; exit 1; }
 grep -q '^ID=arch$' /etc/os-release || { echo "This script is for Arch Linux."; exit 1; }
 command -v sudo >/dev/null
-command -v git >/dev/null || { echo "git is required. Install with: sudo pacman -S git"; exit 1; }
 command -v pacman >/dev/null
-ping -c 1 -W 5 github.com >/dev/null || { echo "Internet connection required."; exit 1; }
 
-echo "=============================================================="
-echo " PRANIT | Safe post-GNOME cleanup + WhiteSur GDM wallpaper"
-echo "=============================================================="
-echo "GNOME settings, dock, icons, cursors and Brave will be left alone."
-echo "No full upgrade. No disk operations. No blanket Qt-library removal."
+echo "=== PRANIT: dependency-aware final cleanup ==="
+echo "Important: related KDE dependents are removed together, not one-by-one."
+echo "The earlier errors happened because kded/kdecoration/qt6-tools were"
+echo "attempted before their dependent Plasma/KWin packages were removed."
 
-# Exact app/configuration packages only. Shared Qt and KDE Framework libraries
-# are deliberately excluded; pacman will refuse any unsafe dependency removal.
-REMOVE_CANDIDATES=(
-  systemsettings kinfocenter plasma-desktop plasma-workspace plasma-meta
-  plasma-nm plasma-pa plasma-browser-integration plasma-integration
-  kde-cli-tools kde-gtk-config kdeconnect kactivitymanagerd kglobalaccel
-  kglobalacceld kded kdecoration polkit-kde-agent xdg-desktop-portal-kde
+# Remove KDE desktop/application packages together so pacman can resolve
+# dependencies inside this single transaction. Qt/KF runtime libraries are
+# NOT listed. No -Rdd/--nodeps is used.
+CANDIDATES=(
+  plasma-desktop plasma-workspace plasma-meta plasma-integration
+  plasma-nm plasma-pa plasma-browser-integration
+  kwin aurorae breeze kdecoration kded
+  kactivitymanagerd kglobalaccel kglobalacceld
+  kde-cli-tools kde-gtk-config kdeconnect
+  xdg-desktop-portal-kde polkit-kde-agent
+  systemsettings kinfocenter
   dolphin konsole ark kate kwrite gwenview okular spectacle yakuake
   partitionmanager filelight krdc krfb kamoso korganizer kontact kmail
   kaddressbook akregator konversation kcalc kcharselect dragon elisa
@@ -34,51 +35,40 @@ REMOVE_CANDIDATES=(
   yelp gnome-user-docs gnome-tour malcontent
 )
 
-echo
-echo "[1/3] Removing only installed unwanted applications..."
-REMOVED=()
-KEPT=()
-for pkg in "${REMOVE_CANDIDATES[@]}"; do
+INSTALLED=()
+for pkg in "${CANDIDATES[@]}"; do
   if pacman -Qq "$pkg" >/dev/null 2>&1; then
-    echo
-    echo "-> Attempting safe removal: $pkg"
-    if sudo pacman -Rns --noconfirm "$pkg"; then
-      REMOVED+=("$pkg")
-    else
-      KEPT+=("$pkg")
-      echo "   Kept: pacman blocked removal or reported an error."
-    fi
+    INSTALLED+=("$pkg")
   fi
 done
 
-echo
-echo "[2/3] Restoring WhiteSur GDM login screen and Big Sur wallpaper..."
-WORK="$HOME/.cache/pranit-macos-setup"
-THEME_DIR="$WORK/WhiteSur-gtk-theme"
-mkdir -p "$WORK"
-if [[ ! -d "$THEME_DIR/.git" ]]; then
-  rm -rf "$THEME_DIR"
-  git clone --depth=1 https://github.com/vinceliuice/WhiteSur-gtk-theme.git "$THEME_DIR"
+if (("${#INSTALLED[@]}" == 0)); then
+  echo "No listed unwanted packages are installed. Nothing to remove."
 else
-  git -C "$THEME_DIR" pull --ff-only
+  echo
+  echo "Installed packages selected for one transaction:"
+  printf '  %s\n' "${INSTALLED[@]}"
+  echo
+  echo "Starting safe pacman removal. Pacman will preserve anything required"
+  echo "by packages outside this list. If an external dependency blocks it,"
+  echo "the transaction will abort without force-removing anything."
+  sudo pacman -Rns --noconfirm "${INSTALLED[@]}"
 fi
 
-# Upstream syntax: -g installs GDM theme; -b default selects Big-Sur-like
-# wallpaper; -nd disables darkening; -nb disables blur.
-sudo "$THEME_DIR/tweaks.sh" -g -b default -nd -nb
-
 echo
-echo "[3/3] Verification..."
-echo "--- GDM ---"
-systemctl is-active gdm.service || true
-echo "--- Remaining named KDE / unwanted app packages ---"
-for pkg in "${REMOVE_CANDIDATES[@]}"; do
-  pacman -Qq "$pkg" >/dev/null 2>&1 && echo "STILL INSTALLED: $pkg" || true
+echo "=== Verification ==="
+echo "GDM service: $(systemctl is-active gdm.service 2>/dev/null || true)"
+echo "Remaining selected packages:"
+LEFT=0
+for pkg in "${CANDIDATES[@]}"; do
+  if pacman -Qq "$pkg" >/dev/null 2>&1; then
+    echo "  STILL INSTALLED: $pkg"
+    LEFT=1
+  fi
 done
-echo "--- Removed during this run ---"
-(("${#REMOVED[@]}" == 0)) || printf '  %s\n' "${REMOVED[@]}"
-echo "--- Kept because pacman did not remove them ---"
-(("${#KEPT[@]}" == 0)) || printf '  %s\n' "${KEPT[@]}"
+if ((LEFT == 0)); then
+  echo "  None of the listed unwanted packages remain."
+fi
 echo
-echo "Finished. Reboot to see the restored GDM login background:"
-echo "sudo reboot"
+echo "WhiteSur GDM wallpaper from the previous run is left in place."
+echo "Reboot only if you want to refresh the login screen: sudo reboot"
