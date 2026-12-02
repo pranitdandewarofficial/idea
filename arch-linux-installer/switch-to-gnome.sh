@@ -74,7 +74,7 @@ REMOVE=(
  spectacle yakuake partitionmanager filelight krdc krfb kamoso korganizer
  kontact kmail kaddressbook akregator konversation kcalc kcharselect dragon
  elisa falkon konqueror kfind kruler kwalletmanager print-manager
- yelp gnome-user-docs gnome-tour malcontent gnome-console hwloc hardinfo hardinfo2
+ yelp gnome-user-docs gnome-tour malcontent gnome-console hardinfo hardinfo2
 )
 INSTALLED=()
 for p in "${REMOVE[@]}"; do
