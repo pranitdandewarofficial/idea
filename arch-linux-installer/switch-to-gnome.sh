@@ -1,26 +1,27 @@
 #!/usr/bin/env bash
-# PRANIT | Existing Arch -> clean GNOME core + KDE removal.
-# No backup created. No disk/partition/home deletion. Brave is untouched.
+# PRANIT | Arch GNOME cleanup + wallpaper + Chrome + Alacritty
+# No backup, no home deletion, no disk operations. Brave is never queried or modified.
 set -Eeuo pipefail
-trap 'echo; echo "STOPPED at line $LINENO. No dependency bypass was used."; exit 1' ERR
-[[ "$(id -un)" == "pranit" ]] || { echo "Run as user pranit, not root."; exit 1; }
-grep -q '^ID=arch$' /etc/os-release || { echo "Arch Linux required."; exit 1; }
+trap 'rc=$?; echo; echo "FAILED at line $LINENO (exit $rc). No forced dependency removal was used."; exit "$rc"' ERR
+
+[[ "$(id -un)" == "pranit" ]] || { echo "Run this as user pranit, not root."; exit 1; }
+grep -q '^ID=arch$' /etc/os-release || { echo "This script requires Arch Linux."; exit 1; }
 command -v sudo >/dev/null
 command -v pacman >/dev/null
-command -v systemctl >/dev/null
+WALL="$HOME/Downloads/wp8971577.jpg"
+[[ -f "$WALL" ]] || { echo "Wallpaper not found: $WALL. Put wp8971577.jpg in Downloads and run again."; exit 1; }
+ping -c 1 -W 5 archlinux.org >/dev/null || { echo "Internet connection required."; exit 1; }
 
-echo "PRANIT CLEAN GNOME REBUILD | NO BACKUP MODE"
-# Brave was downloaded separately. This script does not query or modify Brave.
-echo "[1/4] Install/repair GNOME core and update Arch consistently..."
+echo "[1/6] Install GNOME essentials, Alacritty, build tools and update Arch..."
 sudo pacman -Syu --needed --noconfirm \
   gdm gnome-shell gnome-session gnome-control-center gnome-settings-daemon \
   gnome-keyring gnome-terminal nautilus xdg-desktop-portal xdg-desktop-portal-gnome \
   gnome-tweaks gnome-shell-extensions gnome-disk-utility gnome-system-monitor \
   gnome-text-editor loupe evince file-roller gnome-calculator \
   networkmanager pipewire pipewire-alsa pipewire-pulse wireplumber \
-  bluez bluez-utils cups
+  bluez bluez-utils cups alacritty git base-devel
 
-echo "[2/4] Enable GDM and essential services..."
+echo "[2/6] Enable GNOME login and essential services..."
 sudo systemctl disable --now sddm.service 2>/dev/null || true
 sudo systemctl enable gdm.service
 sudo systemctl set-default graphical.target
@@ -28,8 +29,28 @@ sudo systemctl enable --now NetworkManager.service
 sudo systemctl enable --now bluetooth.service 2>/dev/null || true
 sudo systemctl enable --now cups.service 2>/dev/null || true
 
-echo "[3/4] Prepare one KDE removal transaction..."
-CANDIDATES=(
+echo "[3/6] Install Google Chrome from the Arch User Repository..."
+if command -v paru >/dev/null 2>&1; then
+  paru -S --needed --noconfirm google-chrome
+elif command -v yay >/dev/null 2>&1; then
+  yay -S --needed --noconfirm google-chrome
+else
+  BUILD_DIR="$(mktemp -d /tmp/pranit-google-chrome.XXXXXX)"
+  git clone https://aur.archlinux.org/google-chrome.git "$BUILD_DIR/google-chrome"
+  (cd "$BUILD_DIR/google-chrome" && makepkg -si --noconfirm)
+  rm -rf "$BUILD_DIR"
+fi
+
+echo "[4/6] Set your Downloads image as the GNOME desktop wallpaper..."
+sudo install -Dm644 "$WALL" /usr/share/backgrounds/pranit-macos-wallpaper.jpg
+gsettings set org.gnome.desktop.background picture-uri 'file:///usr/share/backgrounds/pranit-macos-wallpaper.jpg'
+gsettings set org.gnome.desktop.background picture-uri-dark 'file:///usr/share/backgrounds/pranit-macos-wallpaper.jpg'
+gsettings set org.gnome.desktop.background picture-options 'zoom'
+
+echo "[5/6] Remove KDE/Plasma, unused Qt tools, Help/Tour/Parental Controls and selected extras..."
+# All removals are one normal pacman transaction. Pacman will refuse if a retained
+# application needs a package. No -Rdd, no dependency bypass, no broad orphan sweep.
+REMOVE=(
  plasma-workspace plasma-integration plasma-activities plasma-activities-stats
  plasma-desktop plasma-nm plasma-pa plasma-browser-integration plasma-meta
  kwin aurorae breeze breeze-cursors breeze-icons kdecoration
@@ -50,43 +71,28 @@ CANDIDATES=(
  spectacle yakuake partitionmanager filelight krdc krfb kamoso korganizer
  kontact kmail kaddressbook akregator konversation kcalc kcharselect dragon
  elisa falkon konqueror kfind kruler kwalletmanager print-manager
- yelp gnome-user-docs gnome-tour malcontent gnome-console
+ yelp gnome-user-docs gnome-tour malcontent gnome-console hwloc
 )
-TARGETS=()
-for p in "${CANDIDATES[@]}"; do
-  pacman -Qq "$p" >/dev/null 2>&1 && TARGETS+=("$p")
+INSTALLED=()
+for p in "${REMOVE[@]}"; do
+  if pacman -Qq "$p" >/dev/null 2>&1; then INSTALLED+=("$p"); fi
 done
-
-# Stop before removal if an installed package outside the removal set
-# requires any package we plan to remove.
-BLOCKERS=()
-for p in "${TARGETS[@]}"; do
-  req="$(pacman -Qi "$p" 2>/dev/null | sed -n 's/^Required By[[:space:]]*:[[:space:]]*//p' | head -n1)"
-  [[ -z "$req" || "$req" == "None" ]] && continue
-  for d in $req; do
-    found=0
-    for t in "${TARGETS[@]}"; do [[ "$d" == "$t" ]] && { found=1; break; }; done
-    ((found)) || BLOCKERS+=("$p <- $d")
-  done
-done
-if (("${#BLOCKERS[@]}" > 0)); then
-  echo "STOP: external packages still depend on KDE targets:"
-  printf '  %s\n' "${BLOCKERS[@]}"
-  echo "No KDE package removal attempted. No -Rdd used."
-  exit 2
-fi
-if (("${#TARGETS[@]}" > 0)); then
-  printf 'Removing packages (%s):\n' "${#TARGETS[@]}"
-  printf '  %s\n' "${TARGETS[@]}"
-  sudo pacman -Rns --noconfirm "${TARGETS[@]}"
+if (("${#INSTALLED[@]}" > 0)); then
+  printf 'Removing installed targets (%s):\n' "${#INSTALLED[@]}"
+  printf '  %s\n' "${INSTALLED[@]}"
+  sudo pacman -Rns --noconfirm "${INSTALLED[@]}"
+else
+  echo "No listed cleanup targets are installed."
 fi
 
-echo "[4/4] Skip global orphan cleanup to protect unrelated applications and dependencies..."
+echo "[6/6] Final service check..."
 sudo systemctl enable gdm.service
 sudo systemctl set-default graphical.target
-echo "GDM: $(systemctl is-active gdm.service 2>/dev/null || true)"
-echo "Brave: not queried or modified by this script"
-echo "Remaining target packages:"
-for p in "${CANDIDATES[@]}"; do pacman -Qq "$p" >/dev/null 2>&1 && echo "  $p" || true; done
-echo "Finished. KDE packages with other installed dependents were safely retained if any blocker was reported."
-echo "Reboot with: sudo reboot"
+echo
+echo "Completed requested actions."
+echo "Desktop wallpaper: /usr/share/backgrounds/pranit-macos-wallpaper.jpg"
+echo "Terminal: Alacritty installed (GNOME Terminal retained as fallback)."
+echo "Google Chrome: installation command completed."
+echo "Brave: untouched."
+echo "WhiteSur theme files: untouched."
+echo "Reboot: sudo reboot"
