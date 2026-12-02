@@ -1,38 +1,47 @@
 #!/usr/bin/env bash
-# PRANIT | Final dependency-aware KDE/extra-app cleanup.
-# The WhiteSur GDM wallpaper was already installed successfully in the previous run.
-# This pass only removes the remaining unwanted app stack in ONE pacman transaction.
-# It does not reinstall GNOME, change GNOME settings, upgrade Arch, or touch disks/files.
+# PRANIT | Remove the installed KDE/Plasma stack from an already working GNOME system.
+# Based on the user's actual pacman -Qi output. No GNOME reinstall, no full upgrade,
+# no disk operations, no forced dependency bypass, and no Qt runtime blanket removal.
 set -Eeuo pipefail
-trap 'echo; echo "Cleanup transaction stopped at line $LINENO. No forced dependency removal was used."; exit 1' ERR
+trap 'echo; echo "Stopped at line $LINENO. Pacman did not force-remove dependencies."; exit 1' ERR
 
 [[ "$(id -un)" == "pranit" ]] || { echo "Run as user pranit, not root."; exit 1; }
 grep -q '^ID=arch$' /etc/os-release || { echo "This script is for Arch Linux."; exit 1; }
 command -v sudo >/dev/null
 command -v pacman >/dev/null
 
-echo "=== PRANIT: dependency-aware final cleanup v2 ==="
-echo "Script revision: includes kxmlgui and its KDE dependents in the same transaction."
-echo "Important: related KDE dependents are removed together, not one-by-one."
-echo "The earlier errors happened because kded/kdecoration/qt6-tools were"
-echo "attempted before their dependent Plasma/KWin packages were removed."
+echo "=== PRANIT | KDE/Plasma stack removal (diagnostic-based) ==="
+echo "This uses your actual installed package inventory."
+echo "Qt6 runtime libraries (qt6-base/declarative/etc.) are deliberately not targets."
+echo "Pacman dependency checks remain enabled."
 
-# Remove KDE desktop/application packages together so pacman can resolve
-# dependencies inside this single transaction. Qt/KF runtime libraries are
-# NOT listed. No -Rdd/--nodeps is used.
+# KDE/Plasma apps, shell components, and KDE Framework libraries reported
+# in your inventory or as direct Plasma/KWin dependencies.
+# Generic system packages (kbd, keyutils, kmod, krb5) are intentionally excluded.
 CANDIDATES=(
-  plasma-desktop plasma-workspace plasma-meta plasma-integration
-  plasma-nm plasma-pa plasma-browser-integration
-  kwin aurorae breeze kdecoration kded
-  kactivitymanagerd kglobalaccel kglobalacceld kxmlgui kxmlgui5 kxmlgui6
-  kde-cli-tools kde-gtk-config kdeconnect
+  plasma-workspace plasma-integration plasma-activities plasma-activities-stats
+  kwin aurorae breeze breeze-cursors breeze-icons kdecoration
+  kactivitymanagerd kglobalaccel kglobalacceld kded kxmlgui
+  kde-cli-tools kde-gtk-config kdeconnect kdesu
   xdg-desktop-portal-kde polkit-kde-agent
-  systemsettings kinfocenter
+  karchive kauth kbookmarks kcmutils kcodecs kcolorscheme kcompletion
+  kconfig kconfigwidgets kcoreaddons kcrash kdbusaddons kdeclarative
+  kdnssd kguiaddons kholidays ki18n kiconthemes kidletime kio kio-extras
+  kio-fuse kirigami kirigami-addons kitemmodels kitemviews kjobwidgets
+  knewstuff knotifications kpackage kparts kpipewire kpty kquickcharts
+  krunner kscreenlocker kservice kstatusnotifieritem ksvg ksystemstats
+  ktexteditor ktextwidgets kuserfeedback kwallet kwayland kwidgetsaddons
+  kwindowsystem
+  libplasma libksysguard libkexiv2 libqaccessibilityclient-qt6
+  milou knighttime ocean-sound-theme prison solid union layer-shell-qt
+  qqc2-breeze-style qqc2-desktop-style
+  kdsoap kdsoap-ws-discovery-client
+  qt6-tools qt5ct qt6ct qt5-tools kvantum kvantum-qt5
   dolphin konsole ark kate kwrite gwenview okular spectacle yakuake
   partitionmanager filelight krdc krfb kamoso korganizer kontact kmail
   kaddressbook akregator konversation kcalc kcharselect dragon elisa
   falkon konqueror kfind kruler kwalletmanager print-manager
-  qt5ct qt6ct qt5-tools qt6-tools kvantum kvantum-qt5
+  systemsettings kinfocenter
   yelp gnome-user-docs gnome-tour malcontent
 )
 
@@ -44,32 +53,56 @@ for pkg in "${CANDIDATES[@]}"; do
 done
 
 if (("${#INSTALLED[@]}" == 0)); then
-  echo "No listed unwanted packages are installed. Nothing to remove."
-else
-  echo
-  echo "Installed packages selected for one transaction:"
-  printf '  %s\n' "${INSTALLED[@]}"
-  echo
-  echo "Starting safe pacman removal. Pacman will preserve anything required"
-  echo "by packages outside this list. If an external dependency blocks it,"
-  echo "the transaction will abort without force-removing anything."
-  sudo pacman -Rns --noconfirm "${INSTALLED[@]}"
+  echo "No target packages are installed."
+  exit 0
 fi
 
 echo
+echo "Installed removal targets (${#INSTALLED[@]}):"
+printf '  %s\n' "${INSTALLED[@]}"
+echo
+echo "Preflight: checking direct reverse dependencies outside the removal set..."
+BLOCKERS=()
+for pkg in "${INSTALLED[@]}"; do
+  required_by="$(pacman -Qi "$pkg" 2>/dev/null | sed -n 's/^Required By[[:space:]]*:[[:space:]]*//p' | head -n1)"
+  [[ -z "$required_by" || "$required_by" == "None" ]] && continue
+  for dep in $required_by; do
+    found=0
+    for target in "${INSTALLED[@]}"; do
+      [[ "$dep" == "$target" ]] && { found=1; break; }
+    done
+    if ((found == 0)); then
+      BLOCKERS+=("$pkg <- $dep")
+    fi
+  done
+done
+
+if (("${#BLOCKERS[@]}" > 0)); then
+  echo
+  echo "STOP: these installed packages are required by packages OUTSIDE this removal set:"
+  printf '  %s\n' "${BLOCKERS[@]}"
+  echo
+  echo "Nothing has been removed. This is a dependency report, not a partial cleanup."
+  echo "Send this blocker list so the remaining dependent apps can be identified safely."
+  exit 2
+fi
+
+echo
+echo "No direct external reverse dependencies found in pacman metadata."
+echo "Starting ONE normal pacman transaction. No -Rdd or --nodeps."
+sudo pacman -Rns "${INSTALLED[@]}"
+
+echo
 echo "=== Verification ==="
-echo "GDM service: $(systemctl is-active gdm.service 2>/dev/null || true)"
-echo "Remaining selected packages:"
+echo "GDM: $(systemctl is-active gdm.service 2>/dev/null || true)"
+echo "Remaining targeted KDE packages:"
 LEFT=0
 for pkg in "${CANDIDATES[@]}"; do
   if pacman -Qq "$pkg" >/dev/null 2>&1; then
-    echo "  STILL INSTALLED: $pkg"
+    echo "  $pkg"
     LEFT=1
   fi
 done
-if ((LEFT == 0)); then
-  echo "  None of the listed unwanted packages remain."
-fi
+((LEFT == 0)) && echo "  None."
 echo
-echo "WhiteSur GDM wallpaper from the previous run is left in place."
-echo "Reboot only if you want to refresh the login screen: sudo reboot"
+echo "Done. GNOME settings and WhiteSur login theme were not changed."
