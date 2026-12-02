@@ -2,12 +2,16 @@
 # PRANIT | Arch GNOME cleanup + wallpaper + Chrome + Alacritty
 # No backup, no home deletion, no disk operations. Brave is never queried or modified.
 set -Eeuo pipefail
-trap 'rc=$?; echo; echo "FAILED at line $LINENO (exit $rc). No forced dependency removal was used."; exit "$rc"' ERR
-
 [[ "$(id -un)" == "pranit" ]] || { echo "Run this as user pranit, not root."; exit 1; }
 grep -q '^ID=arch$' /etc/os-release || { echo "This script requires Arch Linux."; exit 1; }
 command -v sudo >/dev/null
 command -v pacman >/dev/null
+# Check credentials before doing work; refresh them during long downloads/builds.
+sudo -v
+( while true; do sudo -n -v 2>/dev/null || true; sleep 45; done ) &
+SUDO_KEEPALIVE_PID=$!
+trap 'kill "$SUDO_KEEPALIVE_PID" 2>/dev/null || true; rc=$?; echo; echo "FAILED at line $LINENO (exit $rc). No forced dependency removal was used."; exit "$rc"' ERR
+trap 'kill "$SUDO_KEEPALIVE_PID" 2>/dev/null || true' EXIT
 WALL="$HOME/Downloads/wp8971577.jpg"
 [[ -f "$WALL" ]] || { echo "Wallpaper not found: $WALL. Put wp8971577.jpg in Downloads and run again."; exit 1; }
 ping -c 1 -W 5 archlinux.org >/dev/null || { echo "Internet connection required."; exit 1; }
@@ -30,15 +34,21 @@ sudo systemctl enable --now bluetooth.service 2>/dev/null || true
 sudo systemctl enable --now cups.service 2>/dev/null || true
 sudo systemctl enable --now fstrim.timer 2>/dev/null || true
 
-echo "[3/6] Install Google Chrome from the Arch User Repository..."
-if command -v paru >/dev/null 2>&1; then
+echo "[3/6] Ensure Google Chrome is installed..."
+if pacman -Qq google-chrome >/dev/null 2>&1; then
+  echo "Google Chrome is already installed; skipping rebuild and download."
+elif command -v paru >/dev/null 2>&1; then
   paru -S --needed --noconfirm google-chrome
 elif command -v yay >/dev/null 2>&1; then
   yay -S --needed --noconfirm google-chrome
 else
   BUILD_DIR="$(mktemp -d /tmp/pranit-google-chrome.XXXXXX)"
   git clone https://aur.archlinux.org/google-chrome.git "$BUILD_DIR/google-chrome"
-  (cd "$BUILD_DIR/google-chrome" && makepkg -si --noconfirm)
+  (cd "$BUILD_DIR/google-chrome" && makepkg -s --noconfirm)
+  CHROME_PKG="$(find "$BUILD_DIR/google-chrome" -maxdepth 1 -type f -name 'google-chrome-*.pkg.tar.*' ! -name '*.sig' | head -n1)"
+  [[ -n "$CHROME_PKG" ]] || { echo "Chrome package build did not produce a package."; exit 1; }
+  sudo -v
+  sudo pacman -U --noconfirm "$CHROME_PKG"
   rm -rf "$BUILD_DIR"
 fi
 
@@ -97,7 +107,7 @@ echo "Desktop wallpaper: /usr/share/backgrounds/pranit-macos-wallpaper.jpg"
 echo "Terminal: Alacritty installed; GNOME Terminal retained as fallback."
 echo "Developer tools: Zsh, Starship, Fastfetch and btop installed."
 echo "SSD maintenance: fstrim.timer enabled."
-echo "Google Chrome: installation command completed."
+echo "Google Chrome: $(pacman -Q google-chrome 2>/dev/null || echo NOT-INSTALLED)"
 echo "Brave: untouched."
 echo "WhiteSur theme files: untouched."
 echo "Reboot: sudo reboot"
