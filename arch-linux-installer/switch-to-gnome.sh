@@ -11,7 +11,8 @@ grep -q '^ID=arch$' /etc/os-release || { echo "This script is for Arch Linux."; 
 command -v sudo >/dev/null
 command -v pacman >/dev/null
 
-echo "=== PRANIT: dependency-aware final cleanup ==="
+echo "=== PRANIT: dependency-aware final cleanup v2 ==="
+echo "Script revision: includes kxmlgui and its KDE dependents in the same transaction."
 echo "Important: related KDE dependents are removed together, not one-by-one."
 echo "The earlier errors happened because kded/kdecoration/qt6-tools were"
 echo "attempted before their dependent Plasma/KWin packages were removed."
