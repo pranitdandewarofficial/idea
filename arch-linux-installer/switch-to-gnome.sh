@@ -23,7 +23,7 @@ CANDIDATES=(
   plasma-desktop plasma-workspace plasma-meta plasma-integration
   plasma-nm plasma-pa plasma-browser-integration
   kwin aurorae breeze kdecoration kded
-  kactivitymanagerd kglobalaccel kglobalacceld
+  kactivitymanagerd kglobalaccel kglobalacceld kxmlgui kxmlgui5 kxmlgui6
   kde-cli-tools kde-gtk-config kdeconnect
   xdg-desktop-portal-kde polkit-kde-agent
   systemsettings kinfocenter
