@@ -9,10 +9,7 @@ command -v sudo >/dev/null; command -v pacman >/dev/null
 ping -c 1 -W 5 archlinux.org >/dev/null || { echo "Internet required."; exit 1; }
 
 echo "PRANIT CLEAN GNOME REBUILD | NO BACKUP MODE"
-BRAVE=()
-for p in brave brave-bin brave-beta brave-nightly; do pacman -Qq "$p" >/dev/null 2>&1 && BRAVE+=("$p"); done
-(("${#BRAVE[@]}" == 0)) || sudo pacman -D --asexplicit "${BRAVE[@]}"
-
+# Brave was downloaded separately. This script does not query or modify Brave.
 echo "[1/4] Install/repair GNOME core and update Arch consistently..."
 sudo pacman -Syu --needed --noconfirm \
   gdm gnome-shell gnome-session gnome-control-center gnome-settings-daemon \
@@ -56,7 +53,6 @@ CANDIDATES=(
 )
 TARGETS=()
 for p in "${CANDIDATES[@]}"; do
-  case " ${BRAVE[*]} " in *" $p "*) continue ;; esac
   pacman -Qq "$p" >/dev/null 2>&1 && TARGETS+=("$p")
 done
 
@@ -85,7 +81,6 @@ if (("${#TARGETS[@]}" > 0)); then
 fi
 
 echo "[4/4] Remove only newly orphaned dependency packages..."
-(("${#BRAVE[@]}" == 0)) || sudo pacman -D --asexplicit "${BRAVE[@]}"
 mapfile -t ORPHANS < <(pacman -Qdtq 2>/dev/null || true)
 SAFE=()
 for p in "${ORPHANS[@]}"; do
@@ -97,7 +92,7 @@ done
 sudo systemctl enable gdm.service
 sudo systemctl set-default graphical.target
 echo "GDM: $(systemctl is-active gdm.service 2>/dev/null || true)"
-echo "Brave protected: ${BRAVE[*]:-package name not detected}"
+echo "Brave: not queried or modified by this script"
 echo "Remaining target packages:"
 for p in "${CANDIDATES[@]}"; do pacman -Qq "$p" >/dev/null 2>&1 && echo "  $p" || true; done
 echo "Finished. Reboot with: sudo reboot"
