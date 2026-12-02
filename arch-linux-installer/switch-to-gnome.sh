@@ -10,7 +10,7 @@ grep -q '^ID=arch$' /etc/os-release || { echo "This script is for Arch Linux."; 
 command -v sudo >/dev/null
 command -v pacman >/dev/null
 
-echo "=== PRANIT | KDE/Plasma stack removal (diagnostic-based) ==="
+echo "=== PRANIT | KDE/Plasma stack removal (dependency pass 2) ==="
 echo "This uses your actual installed package inventory."
 echo "Qt6 runtime libraries (qt6-base/declarative/etc.) are deliberately not targets."
 echo "Pacman dependency checks remain enabled."
@@ -36,6 +36,7 @@ CANDIDATES=(
   milou knighttime ocean-sound-theme prison solid union layer-shell-qt
   qqc2-breeze-style qqc2-desktop-style
   kdsoap kdsoap-ws-discovery-client
+  syndication frameworkintegration ffmpegthumbs
   qt6-tools qt5ct qt6ct qt5-tools kvantum kvantum-qt5
   dolphin konsole ark kate kwrite gwenview okular spectacle yakuake
   partitionmanager filelight krdc krfb kamoso korganizer kontact kmail
