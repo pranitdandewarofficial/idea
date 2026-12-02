@@ -29,7 +29,7 @@ sudo systemctl enable --now cups.service 2>/dev/null || true
 sudo systemctl enable --now fstrim.timer
 
 echo "[3/6] Removing KDE Plasma and installed KDE applications..."
-KDE_APP_REGEX='^(plasma.*|kwin.*|sddm.*|dolphin|konsole|ark|kate|kwrite|gwenview|okular|spectacle|kio-extras|kdeconnect|kde-cli-tools|kscreen|partitionmanager|yakuake|kwalletmanager.*|kcalc|kcharselect|dragon|elisa|falkon|konqueror|kfind|kruler|kamoso|korganizer|kontact|kmail|kaddressbook|akregator|konversation|krdc|krfb|filelight|kde-gtk-config|systemsettings|kinfocenter|print-manager|kdegraphics-.*|kdenetwork-.*|kdenlive|krita|kmymoney|calligra.*|kdevelop|okteta|qt5-tools|qt6-tools|qt5ct|kvantum.*|qt6ct|qt5-.*tools|qt6-.*tools)$'
+KDE_APP_REGEX='^(plasma.*|kwin.*|sddm.*|dolphin|konsole|ark|kate|kwrite|gwenview|okular|spectacle|kio-extras|kdeconnect|kde-cli-tools|kscreen|partitionmanager|yakuake|kwalletmanager.*|kcalc|kcharselect|dragon|elisa|falkon|konqueror|kfind|kruler|kamoso|korganizer|kontact|kmail|kaddressbook|akregator|konversation|krdc|krfb|filelight|kde-gtk-config|systemsettings|kinfocenter|print-manager|kdegraphics-.*|kdenetwork-.*|kactivitymanagerd|kglobalaccel|plasma-activities|kdenlive|krita|kmymoney|calligra.*|kdevelop|okteta|qt5-tools|qt6-tools|qt5ct|kvantum.*|qt6ct|qt5-.*tools|qt6-.*tools)$'
 mapfile -t KDE_PKGS < <(pacman -Qq | grep -E "$KDE_APP_REGEX" | grep -vE '^(qt5-base|qt6-base)$' || true)
 if (("${#KDE_PKGS[@]}" > 0)); then
   printf 'Selected KDE packages:\n'
@@ -50,6 +50,11 @@ else
   echo "No matching optional packages found."
 fi
 
+echo "[3c/6] Clearing stale KDE session activation caches (not personal documents)..."
+rm -f "$HOME/.cache/ksycoca6_"* "$HOME/.cache/ksycoca5_"* 2>/dev/null || true
+rm -f "$HOME/.config/autostart/"*kde*.desktop "$HOME/.config/autostart/"*plasma*.desktop 2>/dev/null || true
+systemctl --user reset-failed 2>/dev/null || true
+
 echo "[4/6] Removing GNOME Console and stale KDE launchers..."
 sudo pacman -Rns --noconfirm gnome-console 2>/dev/null || true
 mkdir -p "$HOME/.local/share/applications"
@@ -65,11 +70,22 @@ echo "[5/6] Keeping Brave and current GDM login customization untouched..."
 echo "Brave and existing GDM customizations are left untouched."
 sudo systemctl enable gdm.service
 
-echo "[6/6] SSD and boot diagnostics (read-only)..."
+echo "[6/6] SSD, bootloader and remaining-service diagnostics (read-only)..."
+echo "--- Boot mount and permissions ---"
+findmnt -T /boot -o TARGET,SOURCE,FSTYPE,OPTIONS 2>/dev/null || true
+stat -c '%A %a %U:%G %n' /boot /boot/loader /boot/loader/random-seed 2>/dev/null || true
+bootctl status --no-pager 2>/dev/null || true
+echo "--- Remaining KDE packages ---"
+pacman -Qq | grep -Ei '^(plasma|kwin|kde|kactivity|kglobalaccel)' || true
+echo "--- Remaining KDE user services ---"
+systemctl --user list-units --all --no-pager 2>/dev/null | grep -Ei 'kde|plasma' || true
+echo "--- GNOME keyring process ---"
+pgrep -a gnome-keyring-daemon || true
+
 lsblk -o NAME,MODEL,SERIAL,SIZE,FSTYPE,TYPE,MOUNTPOINTS
 SSD_DEV="$(lsblk -dnpo NAME,SERIAL | awk '$2=="233108A0076A" {print $1; exit}')"
 if [[ -n "$SSD_DEV" ]]; then
-  sudo smartctl -a "$SSD_DEV" || true
+  sudo smartctl -x "$SSD_DEV" || true
 else
   echo "Known WD Green SSD serial not detected; skipping SMART."
 fi
