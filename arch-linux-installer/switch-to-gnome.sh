@@ -29,7 +29,7 @@ sudo systemctl enable --now cups.service 2>/dev/null || true
 sudo systemctl enable --now fstrim.timer
 
 echo "[3/6] Removing KDE Plasma and installed KDE applications..."
-KDE_APP_REGEX='^(plasma.*|kwin.*|sddm.*|dolphin|konsole|ark|kate|kwrite|gwenview|okular|spectacle|kio-extras|kdeconnect|kde-cli-tools|kscreen|partitionmanager|yakuake|kwalletmanager.*|kcalc|kcharselect|dragon|elisa|falkon|konqueror|kfind|kruler|kamoso|korganizer|kontact|kmail|kaddressbook|akregator|konversation|krdc|krfb|filelight|kde-gtk-config|systemsettings|kinfocenter|print-manager|kdegraphics-.*|kdenetwork-.*|kactivitymanagerd|kglobalaccel|plasma-activities|kdenlive|krita|kmymoney|calligra.*|kdevelop|okteta|qt5-tools|qt6-tools|qt5ct|kvantum.*|qt6ct|qt5-.*tools|qt6-.*tools)$'
+KDE_APP_REGEX='^(plasma.*|kwin.*|sddm.*|dolphin|konsole|ark|kate|kwrite|gwenview|okular|spectacle|kio-extras|kdeconnect|kde-cli-tools|kscreen|partitionmanager|yakuake|kwalletmanager.*|kcalc|kcharselect|dragon|elisa|falkon|konqueror|kfind|kruler|kamoso|korganizer|kontact|kmail|kaddressbook|akregator|konversation|krdc|krfb|filelight|kde-gtk-config|systemsettings|kinfocenter|print-manager|kdegraphics-.*|kdenetwork-.*|kactivitymanagerd|kglobalaccel.*|kdeclarative|kdecoration|kded|kdesu|libplasma|polkit-kde-agent|xdg-desktop-portal-kde|plasma-activities|kdenlive|krita|kmymoney|calligra.*|kdevelop|okteta|qt5-tools|qt6-tools|qt5ct|kvantum.*|qt6ct|qt5-.*tools|qt6-.*tools)$'
 mapfile -t KDE_PKGS < <(pacman -Qq | grep -E "$KDE_APP_REGEX" | grep -vE '^(qt5-base|qt6-base)$' || true)
 if (("${#KDE_PKGS[@]}" > 0)); then
   printf 'Selected KDE packages:\n'
@@ -65,6 +65,33 @@ find "$HOME/.local/share/applications" -maxdepth 1 -type f \
   -o -iname '*kinfocenter*.desktop' -o -iname '*kdeconnect*.desktop' \) -delete
 update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
 sudo update-desktop-database /usr/share/applications 2>/dev/null || true
+
+echo "[4b/6] Securing the EFI /boot mount permissions..."
+if grep -qE '^[[:space:]]*[^#[:space:]]+[[:space:]]+/boot[[:space:]]' /etc/fstab; then
+  FSTAB_BACKUP="/etc/fstab.pranit-backup.$(date +%Y%m%d-%H%M%S)"
+  sudo cp -a /etc/fstab "$FSTAB_BACKUP"
+  TMP_FSTAB="$(mktemp)"
+  awk '
+    $2 == "/boot" {
+      count = split($4, opts, ",")
+      newopts = ""
+      for (i = 1; i <= count; i++) {
+        if (opts[i] !~ /^(fmask|dmask|umask)=/) {
+          newopts = newopts (newopts == "" ? "" : ",") opts[i]
+        }
+      }
+      newopts = newopts (newopts == "" ? "" : ",") "fmask=0177,dmask=0077"
+      $4 = newopts
+    }
+    { print }
+  ' /etc/fstab > "$TMP_FSTAB"
+  sudo install -o root -g root -m 644 "$TMP_FSTAB" /etc/fstab
+  rm -f "$TMP_FSTAB"
+  sudo mount -o remount /boot
+  echo "EFI /boot permissions tightened. Backup: $FSTAB_BACKUP"
+else
+  echo "No /boot entry found in /etc/fstab; leaving mount configuration unchanged."
+fi
 
 echo "[5/6] Keeping Brave and current GDM login customization untouched..."
 echo "Brave and existing GDM customizations are left untouched."
