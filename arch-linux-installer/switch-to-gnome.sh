@@ -28,15 +28,19 @@ sudo systemctl enable --now bluetooth.service 2>/dev/null || true
 sudo systemctl enable --now cups.service 2>/dev/null || true
 sudo systemctl enable --now fstrim.timer
 
-echo "[3/6] Removing KDE Plasma and installed KDE applications..."
-KDE_APP_REGEX='^(plasma.*|kwin.*|sddm.*|dolphin|konsole|ark|kate|kwrite|gwenview|okular|spectacle|kio-extras|kdeconnect|kde-cli-tools|kscreen|partitionmanager|yakuake|kwalletmanager.*|kcalc|kcharselect|dragon|elisa|falkon|konqueror|kfind|kruler|kamoso|korganizer|kontact|kmail|kaddressbook|akregator|konversation|krdc|krfb|filelight|kde-gtk-config|systemsettings|kinfocenter|print-manager|kdegraphics-.*|kdenetwork-.*|kactivitymanagerd|kglobalaccel.*|kdeclarative|kdecoration|kded|kdesu|libplasma|polkit-kde-agent|xdg-desktop-portal-kde|plasma-activities|kdenlive|krita|kmymoney|calligra.*|kdevelop|okteta|qt5-tools|qt6-tools|qt5ct|kvantum.*|qt6ct|qt5-.*tools|qt6-.*tools)$'
-mapfile -t KDE_PKGS < <(pacman -Qq | grep -E "$KDE_APP_REGEX" | grep -vE '^(qt5-base|qt6-base)$' || true)
+echo "[3/6] Removing installed KDE/Plasma desktop, apps and session components..."
+# Exact package-name families only. Shared Qt/KF runtime libraries are left to pacman dependency checks.
+KDE_APP_REGEX='^(plasma-[[:alnum:]_.+-]+|plasma[0-9]+support|kwin([[:alnum:]_.+-]*)|kde-[[:alnum:]_.+-]+|kde[a-z][[:alnum:]_.+-]*|kactivitymanagerd|kglobalaccel(d)?|kded|kdecoration|kdesu|libplasma|polkit-kde-agent|xdg-desktop-portal-kde|sddm|dolphin|konsole|ark|kate|kwrite|gwenview|okular|spectacle|kio-extras|kscreen|partitionmanager|yakuake|kwalletmanager([[:alnum:]_.+-]*)|kcalc|kcharselect|dragon|elisa|falkon|konqueror|kfind|kruler|kamoso|korganizer|kontact|kmail|kaddressbook|akregator|konversation|krdc|krfb|filelight|systemsettings|kinfocenter|print-manager|kdenlive|krita|kmymoney|calligra([[:alnum:]_.+-]*)|kdevelop|okteta|qt5-tools|qt6-tools|qt5ct|qt6ct|kvantum([[:alnum:]_.+-]*))$'
+mapfile -t KDE_PKGS < <(pacman -Qq | grep -E "$KDE_APP_REGEX" || true)
 if (("${#KDE_PKGS[@]}" > 0)); then
-  printf 'Selected KDE packages:\n'
-  printf '  %s\n' "${KDE_PKGS[@]}"
-  sudo pacman -Rns --noconfirm "${KDE_PKGS[@]}" || echo "Pacman retained packages required by other apps."
+  printf 'KDE packages selected for removal:\\n'
+  printf '  %s\\n' "${KDE_PKGS[@]}"
+  sudo pacman -Rns --noconfirm "${KDE_PKGS[@]}" || {
+    echo "Some KDE packages are dependencies of other installed software and were retained safely."
+    echo "Review pacman dependency output above; no forced/cascade removal was used."
+  }
 else
-  echo "No matching KDE desktop/app packages found."
+  echo "No matching KDE desktop/app packages remain."
 fi
 
 echo "[3b/6] Removing optional tours, parental-control UI and topology tools..."
@@ -97,7 +101,7 @@ echo "[5/6] Keeping Brave and current GDM login customization untouched..."
 echo "Brave and existing GDM customizations are left untouched."
 sudo systemctl enable gdm.service
 
-echo "[6/6] SSD, bootloader and remaining-service diagnostics (read-only)..."
+echo "[6/6] Bootloader, GNOME and remaining KDE diagnostics (read-only)... "
 echo "--- Boot mount and permissions ---"
 findmnt -T /boot -o TARGET,SOURCE,FSTYPE,OPTIONS 2>/dev/null || true
 stat -c '%A %a %U:%G %n' /boot /boot/loader /boot/loader/random-seed 2>/dev/null || true
@@ -109,18 +113,19 @@ systemctl --user list-units --all --no-pager 2>/dev/null | grep -Ei 'kde|plasma'
 echo "--- GNOME keyring process ---"
 pgrep -a gnome-keyring-daemon || true
 
-lsblk -o NAME,MODEL,SERIAL,SIZE,FSTYPE,TYPE,MOUNTPOINTS
-SSD_DEV="$(lsblk -dnpo NAME,SERIAL | awk '$2=="233108A0076A" {print $1; exit}')"
-if [[ -n "$SSD_DEV" ]]; then
-  sudo smartctl -x "$SSD_DEV" || true
-else
-  echo "Known WD Green SSD serial not detected; skipping SMART."
+echo "--- Remaining KDE packages ---"
+pacman -Qq | grep -Ei '^(plasma|kwin|kde-|kde[a-z]|kactivitymanagerd|kglobalaccel|kded|kdecoration|kdesu|libplasma|polkit-kde-agent|xdg-desktop-portal-kde)' || true
+echo "--- Remaining KDE D-Bus service ownership ---"
+if [[ -e /usr/share/dbus-1/services/org.kde.ActivityManager.service ]]; then
+  pacman -Qo /usr/share/dbus-1/services/org.kde.ActivityManager.service || true
 fi
+echo "--- GNOME keyring status ---"
+systemctl --user status gnome-keyring-daemon.service --no-pager 2>/dev/null || true
 systemd-analyze || true
 systemd-analyze critical-chain || true
 systemctl --failed --no-pager || true
 sudo journalctl -b -p err --no-pager -n 35 || true
 
-echo "Minimal GNOME migration completed. KDE apps removed where dependency-safe."
+echo "GNOME migration and KDE cleanup completed where dependency-safe."
 echo "GNOME Terminal retained; GNOME Console removal attempted. Brave and current GDM appearance preserved."
-echo "No disks or personal files were modified. Reboot with: sudo reboot"
+echo "No disks or personal files were modified. SSD diagnostics intentionally skipped. Reboot with: sudo reboot"
