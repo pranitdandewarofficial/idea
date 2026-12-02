@@ -19,7 +19,7 @@ sudo pacman -Syu --needed --noconfirm \
   gnome-tweaks gnome-shell-extensions gnome-disk-utility gnome-system-monitor \
   gnome-text-editor loupe evince file-roller gnome-calculator \
   networkmanager pipewire pipewire-alsa pipewire-pulse wireplumber \
-  bluez bluez-utils cups alacritty git base-devel
+  bluez bluez-utils cups alacritty git base-devel zsh starship fastfetch btop
 
 echo "[2/6] Enable GNOME login and essential services..."
 sudo systemctl disable --now sddm.service 2>/dev/null || true
@@ -28,6 +28,7 @@ sudo systemctl set-default graphical.target
 sudo systemctl enable --now NetworkManager.service
 sudo systemctl enable --now bluetooth.service 2>/dev/null || true
 sudo systemctl enable --now cups.service 2>/dev/null || true
+sudo systemctl enable --now fstrim.timer 2>/dev/null || true
 
 echo "[3/6] Install Google Chrome from the Arch User Repository..."
 if command -v paru >/dev/null 2>&1; then
@@ -46,6 +47,8 @@ sudo install -Dm644 "$WALL" /usr/share/backgrounds/pranit-macos-wallpaper.jpg
 gsettings set org.gnome.desktop.background picture-uri 'file:///usr/share/backgrounds/pranit-macos-wallpaper.jpg'
 gsettings set org.gnome.desktop.background picture-uri-dark 'file:///usr/share/backgrounds/pranit-macos-wallpaper.jpg'
 gsettings set org.gnome.desktop.background picture-options 'zoom'
+gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark'
+gsettings set org.gnome.desktop.interface clock-show-weekday true
 
 echo "[5/6] Remove KDE/Plasma, unused Qt tools, Help/Tour/Parental Controls and selected extras..."
 # All removals are one normal pacman transaction. Pacman will refuse if a retained
@@ -71,7 +74,7 @@ REMOVE=(
  spectacle yakuake partitionmanager filelight krdc krfb kamoso korganizer
  kontact kmail kaddressbook akregator konversation kcalc kcharselect dragon
  elisa falkon konqueror kfind kruler kwalletmanager print-manager
- yelp gnome-user-docs gnome-tour malcontent gnome-console hwloc
+ yelp gnome-user-docs gnome-tour malcontent gnome-console hwloc hardinfo hardinfo2
 )
 INSTALLED=()
 for p in "${REMOVE[@]}"; do
@@ -91,7 +94,9 @@ sudo systemctl set-default graphical.target
 echo
 echo "Completed requested actions."
 echo "Desktop wallpaper: /usr/share/backgrounds/pranit-macos-wallpaper.jpg"
-echo "Terminal: Alacritty installed (GNOME Terminal retained as fallback)."
+echo "Terminal: Alacritty installed; GNOME Terminal retained as fallback."
+echo "Developer tools: Zsh, Starship, Fastfetch and btop installed."
+echo "SSD maintenance: fstrim.timer enabled."
 echo "Google Chrome: installation command completed."
 echo "Brave: untouched."
 echo "WhiteSur theme files: untouched."
