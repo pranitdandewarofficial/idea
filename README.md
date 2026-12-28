@@ -51,7 +51,7 @@ walk between them, and a task in flight is a marker on the roof of whoever owns 
 | Execution | Real filesystem, shell, git, test-runner and dev-server tools, workspace-scoped and policy-checked |
 | Decisions | Pluggable System-1 layer (Laya when available, deterministic local engine otherwise) with calibrated confidence gates |
 | Safety | Zero-spend by default, Fernet-encrypted keys, approval gates, append-only audit trail, secret redaction |
-| Tests | **186 backend tests** (pytest) and **139 frontend tests** (vitest), all passing |
+| Tests | **197 backend tests** (195 pass; 2 existing E2E Git checks fail here) and **139 frontend tests** (138 pass; 1 Node 26 localStorage test fails here) |
 
 Nothing is a SaaS. There is no account, no telemetry, no cloud dependency. The API binds
 to `127.0.0.1` and the browser only ever talks to the dev server, which proxies `/api`
@@ -68,8 +68,8 @@ and `/ws`.
 | 3 | **Agent Directory** | `/agents` | The twelve real profiles: charter, responsibilities, prohibitions, output contract, model config (editable), tool whitelist (`GET /api/agents/{id}/tools`), recent tasks, memory namespace, live model connectivity test. |
 | 4 | **Agent Workspace** | `/workspace/:agentId` | The console for one specialist: verbatim conversation, every tool call with arguments, exit code, duration, denial reason and result excerpt, task history, recalled memory. |
 | 5 | **Task Manager** | `/tasks` | All tasks with real evidence — verification checks and exit codes, files changed, retries, tokens — plus retry and reassign. |
-| 6 | **Projects** | `/projects`, `/projects/:id` | The workspaces on disk: file tree, file viewer, **execute the project's tests on demand**, git log, working-tree diff, start/stop a real dev server, secret scan, delivery report. |
-| 7 | **AI Providers** | `/providers` | Add/edit/test providers (9 kinds), discover models, per-provider usage, default/fallback selection, and the hard zero-spend switch. Keys are write-only. |
+| 6 | **Projects** | `/projects`, `/projects/:id` | The workspaces on disk: file tree, file viewer, bounded local code index and BM25 search (also retrieved for agent tasks), **execute the project's tests on demand**, git log, working-tree diff, start/stop a real dev server, secret scan, delivery report. |
+| 7 | **AI Providers** | `/providers` | Add/edit/test providers (12 kinds), discover models, per-provider usage, default/fallback selection, and the hard zero-spend switch. Keys are write-only. |
 | 8 | **Knowledge Center** | `/knowledge` | Upload reference material (18 accepted formats), see real chunk counts and index status, BM25 search with scores, re-index, delete. |
 | 9 | **Activity Center** | `/activity` | Three honest logs: the live event stream (WebSocket → SSE → polling fallback), the decision log with per-type gates and a live probe, and the append-only audit trail. JSON export. |
 | 10 | **Settings** | `/settings` | Readiness checklist computed from `/api/setup/status`, token budgets, every runtime-editable setting with its description and default, local paths, and a danger zone (purge history, reset memory). |
@@ -148,10 +148,10 @@ list, and a tool whitelist that can only ever be **narrowed** from the UI
 | `api/` | Routers, one error envelope, request-id/duration headers |
 | `events/` | In-process bus with persisted history, priority triage |
 | `decisions/` | `schemas`, `local_engine`, `laya_adapter`, `router`, `service`, `presets`, `llm_fallback` |
-| `providers/` | `registry` (pick/complete/usage/zero-spend) + adapters: anthropic, gemini, ollama, openai_compat, http, mock |
+| `providers/` | `registry` (pick/complete/usage/zero-spend) + adapters: Anthropic API, Claude Code CLI, Gemini, Ollama, OpenAI-compatible, HTTP, mock |
 | `tools/` | `context`, `fs`, `shell`, `vcs`, `servers`, `registry` (23 tools), `policy` (allowlist/denylist/risk) |
-| `knowledge/` | `ingest`, `chunking`, `search` (BM25) |
-| `memory/store.py` | Agent / project / company scoped recall with weights |
+| `knowledge/` | `ingest`, `chunking`, `search` (BM25), `code_index` (workspace-scoped lexical BM25) |
+| `memory/store.py` | Agent / project / company-scoped recall; bounded, redacted failure/recovery evidence |
 | `agents/` | `profiles` (the 12 charters), `runtime` (rounds, guardrails, contract validation) |
 | `orchestrator/` | `planner`, `scheduler`, `budget`, `checkpoints`, `approvals`, `verifier`, `repair`, `reporter`, `orchestrator` |
 
@@ -240,8 +240,9 @@ from `/api/setup/status` and keeps it **in memory only**.
 
 ## Configuring an AI provider
 
-Nine kinds are supported (`GET /api/providers/kinds`): `openai`, `openai_compatible`,
-`openrouter`, `lmstudio`, `vllm`, `anthropic`, `gemini`, `ollama`, `mock`.
+Twelve kinds are supported (`GET /api/providers/kinds`): `openai`, `openai_compatible`,
+`openrouter`, `deepseek`, `lmstudio`, `vllm`, `anthropic`, `claude_code`, `gemini`,
+`google`, `ollama`, `mock`.
 
 ### Recommended: Ollama (local, free, no key)
 
@@ -271,6 +272,8 @@ Press **Test**. You get a real latency and a real reply, or the real error.
 | Kind | Base URL | Key |
 | --- | --- | --- |
 | `anthropic` | `https://api.anthropic.com` | `ANTHROPIC_API_KEY` value |
+| `claude_code` | local CLI | no API key; Claude Code must be installed and signed in for the backend OS user |
+| `deepseek` | `https://api.deepseek.com` | DeepSeek API key |
 | `gemini` | `https://generativelanguage.googleapis.com` | Google AI Studio key |
 | `openai` | `https://api.openai.com` | `sk-…` |
 | `openrouter` | `https://openrouter.ai/api/v1` | `sk-or-…` |
@@ -282,6 +285,24 @@ one:
 * per run — tick *Authorize paid providers for this run* when submitting the objective
   (`spend_authorized: true`), or
 * globally — turn zero-spend off in AI Providers or Settings (written to the audit trail).
+
+### Claude Code CLI
+
+Install Claude Code using Anthropic's official instructions and sign in as the same OS user
+that runs this backend. In **AI Providers → Add provider**, choose `claude_code`, set a
+label, and optionally set the model alias (defaults to `sonnet`). Press **Test** to check
+that the CLI is installed and signed in; this check does not make a model call. No API key
+or Base URL is used.
+
+The CLI worker is restricted to Claude Code's `Read`, `Write`, `Edit`, `Glob`, and `Grep`
+file tools, based on the assigned agent's app-tool whitelist; known secret and Git metadata
+paths are explicitly denied. Bash and external MCP tools are disabled for the CLI process.
+Claude Code's own permission checks remain enabled; a file operation it does not permit
+will stop or fail the task rather than being auto-approved by PRANIT. Shell, test, lint,
+and type-check requests still go through PRANIT's policy-checked tools and approvals. The
+UI records the worker invocation and hashes the workspace before/after to report changed
+files; CLI-internal file-tool steps are not individually exposed as PRANIT tool calls. The
+provider is marked paid by default and remains subject to zero-spend/run authorization.
 
 ### The offline mock provider
 
@@ -332,7 +353,8 @@ objective ──► received ──► planning ──► scheduled ──► ex
    against the task; below the gate it escalates to the LLM fallback, and the chosen agent
    is recorded as a `DecisionRecord` with its confidence and engine.
 4. **Execute.** The agent runtime sends the task with the protocol preamble, recalled
-   memory and retrieved knowledge (labelled as untrusted evidence), then loops up to
+   memory, retrieved knowledge, and relevant indexed project-code matches (all labelled
+   as untrusted evidence), then loops up to
    `agent_tool_rounds` times: the model emits fenced tool calls, the policy layer checks
    each one, the registry executes it in the workspace, and the real result is fed back.
 5. **Guard.** Every round passes the `guardrail` decision (injection, destructive action,
@@ -342,7 +364,10 @@ objective ──► received ──► planning ──► scheduled ──► ex
    without real `files_changed` is rejected, a `test_report` without an executed test
    command and a pass/fail line is rejected.
 7. **Repair.** On failure the `repair_strategy` decision chooses `retry_same`,
-   `fix_context`, `reassign` or `escalate`, bounded by `max_repairs`.
+   `fix_context`, `reassign` or `escalate`, bounded by `max_repairs`. Redacted failure
+   evidence is saved in company memory; successful retries update it with the observed
+   recovery outcome so later relevant tasks can consider that history. It is labelled
+   untrusted evidence, not a proven fix or instruction.
 8. **Gate.** `risk_assessment` decides whether an action needs a human. `delete_file` and
    `git_push` are **never** auto-approved. Budget exhaustion creates an approval too.
 9. **Checkpoint.** State is saved at every task boundary; an interrupted run resumes.
@@ -429,7 +454,7 @@ Soft ratings (`quality_score`, `risk_score`, `relevance_score`) are marked
 | **Shell policy** | Allowlist of executables (`python`, `pytest`, `pip`, `node`, `npm`, `npx`, `git`, `ls`, `cat`, `grep`, `rg`, `find`, `mkdir`, `ruff`, `mypy`, `tsc`, `bash`), hard-denied substrings (`rm`, `curl`, `wget`, `sudo`, `ssh`, `nc`, `chmod 777`, `eval`, `base64 -d`), denied path fragments (`/etc/`, `/proc/`, `/sys/`, `/dev/`), raw pipes and command substitution rejected, compound commands allowed only if every segment passes. Tokenised with `shlex`, so a quoted `;` does not split a command. |
 | **Least privilege** | 23 tools in the catalogue; each agent is whitelisted for a subset, and the whitelist can only be narrowed. 3 tools are approval-gated (`delete_file`, `run_shell`, `git_push`). |
 | **Approval gates** | `risk_assessment` decides; low-risk auto-approval is bounded by `low_risk_threshold`; `delete_file` and `git_push` always need a human. Decisions are recorded with a note in the audit trail. |
-| **Sandbox** | Tier 1 (default): subprocess with a scrubbed environment, working directory pinned to the workspace, and wall-clock timeouts (`shell_timeout_seconds`, `task_timeout_seconds`). Tier 2: one Docker container per project when a docker CLI is present. |
+| **Sandbox** | Tier 1 (default): subprocess with a scrubbed environment, working directory pinned to the workspace, and wall-clock timeouts (`shell_timeout_seconds`, `task_timeout_seconds`). Tier 2: per-command Docker container, no network, resource caps, dropped Linux capabilities, and no host fallback when Docker is unavailable. |
 | **Runaway prevention** | One orchestrator only. Bounded concurrency (`max_concurrency`, per-agent `max_parallel_tasks`), bounded rounds (`agent_tool_rounds`), bounded retries (`max_repairs`), bounded plan size (`max_plan_tasks`), and token budgets that pause a run and raise an approval instead of spending more. |
 | **Audit** | Append-only `AuditRecord` rows for settings changes, approvals, deletions, provider tests, purges, uploads. `GET /api/audit` with actor/action filters. |
 | **Prompt injection** | Retrieved knowledge and memory are wrapped as clearly-labelled untrusted evidence; the `guardrail` decision inspects model output and retrieved text at gate 0.85. |
@@ -493,7 +518,7 @@ Every response also carries `X-Request-Id` and `X-Duration-Ms`. Interactive docs
 | Tasks | `GET /api/tasks`, `GET /api/tasks/{id}`, `/timeline`, `POST …/retry`, `POST …/reassign` |
 | Approvals | `GET /api/approvals`, `POST /api/approvals/{id}/decision` |
 | Agents | `GET /api/agents`, `GET/PATCH /api/agents/{id}`, `/tools` `/tasks` `/tool-calls` `/messages` `/memory` (GET+DELETE), `POST …/test-model` |
-| Projects | `GET /api/projects`, `GET/DELETE /api/projects/{id}`, `/tree` `/file` `/diff` `/git/log` `/tests` `/preview[/start|/stop]` `/secrets-scan` |
+| Projects | `GET /api/projects`, `GET/DELETE /api/projects/{id}`, `/tree` `/file` `/index` `/index/search` `/diff` `/git/log` `/tests` `/preview[/start|/stop]` `/secrets-scan` |
 | Providers | `GET/POST /api/providers`, `/kinds`, `/usage/global`, `GET/PATCH/DELETE /{id}`, `/{id}/test` `/models` `/usage` |
 | Knowledge | `GET /api/knowledge`, `POST /upload`, `GET /search` `/stats`, `POST /{id}/reindex`, `DELETE /{id}` |
 | Decisions | `GET /api/decisions`, `/status` `/types` `/calibration`, `POST /probe` `/status/refresh` |
@@ -514,14 +539,17 @@ Useful codes: `unauthorized` 401, `not_found` 404, `conflict` 409, `validation_e
 ./scripts/test.sh frontend     # tsc + vitest + build only
 ```
 
-Current status on the machine where this was written:
+Latest verification in this checkout (Python 3.12, Node 26):
 
 | Suite | Result | Time |
 | --- | --- | --- |
-| `backend/tests/` (pytest, 8 files) | **186 passed** | ~8.3 s |
-| `frontend/src/**/*.test.ts(x)` (vitest, 10 files) | **139 passed** | ~11 s |
+| `backend/tests/` (pytest, 8 files) | **190 passed, 2 failed** — E2E Git repository/commit assertions | ~8 s |
+| `frontend/src/**/*.test.ts(x)` (vitest, 10 files) | **138 passed, 1 failed** — `localStorage` unavailable in Node 26 | ~11 s |
 | `tsc -b --noEmit` | clean, 0 errors | — |
-| `vite build` | 485 kB JS (141 kB gzip), 30 kB CSS | ~5 s |
+| `vite build` | passed | ~4 s |
+
+The Claude Code adapter is tested with a stubbed CLI; Claude Code is not installed in
+this environment, so an authenticated live CLI run was not performed.
 
 Backend tests use a throwaway data directory created in `conftest.py` **before** any app
 module is imported, so they never touch your real database or workspaces. They run the

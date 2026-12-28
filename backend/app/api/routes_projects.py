@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +11,8 @@ from fastapi import APIRouter, Depends
 from ..api.errors import ApiError
 from ..db import session_scope
 from ..events import bus
-from ..models import Plan, Project, Task
+from ..knowledge import code_index
+from ..models import AuditRecord, Plan, Project, ProjectCodeChunk, ProjectCodeIndex, Task
 from ..security.auth import require_auth
 from ..security.paths import WorkspaceViolation, assert_within_workspaces, resolve_in_workspace
 from ..security.redact import truncate
@@ -93,6 +95,37 @@ def project_file(project_id: str, path: str) -> dict[str, Any]:
         "size": target.stat().st_size,
         "truncated": target.stat().st_size > 200_000,
     }
+
+
+@router.get("/{project_id}/index")
+def project_code_index_status(project_id: str) -> dict[str, Any]:
+    _project_or_404(project_id)
+    return code_index.index_status(project_id)
+
+
+@router.post("/{project_id}/index")
+async def index_project_code(project_id: str) -> dict[str, Any]:
+    project = _project_or_404(project_id)
+    ctx = _ctx(project)
+    try:
+        result = await asyncio.to_thread(code_index.index_workspace, project_id, ctx.root)
+    except (OSError, ValueError) as exc:
+        raise ApiError("index_failed", str(exc), status=422)
+    await bus.emit("project.code_indexed", **result)
+    with session_scope() as s:
+        s.add(AuditRecord(actor="founder", action="project.code_indexed", target=project_id,
+                          result="ok", context={k: result[k] for k in (
+                              "file_count", "chunk_count", "skipped_files", "truncated"
+                          )}))
+    return result
+
+
+@router.get("/{project_id}/index/search")
+def search_project_code(project_id: str, q: str, limit: int = 5) -> dict[str, Any]:
+    _project_or_404(project_id)
+    if not q.strip():
+        raise ApiError("invalid_query", "A code search query is required.", status=422)
+    return code_index.search(project_id, q, limit=limit)
 
 
 @router.get("/{project_id}/diff")
@@ -204,6 +237,8 @@ def delete_project(project_id: str, remove_files: bool = False) -> dict[str, Any
     with session_scope() as s:
         s.query(Task).filter(Task.project_id == project_id).delete()
         s.query(Plan).filter(Plan.project_id == project_id).delete()
+        s.query(ProjectCodeChunk).filter(ProjectCodeChunk.project_id == project_id).delete()
+        s.query(ProjectCodeIndex).filter(ProjectCodeIndex.project_id == project_id).delete()
         row = s.get(Project, project_id)
         if row is not None:
             s.delete(row)

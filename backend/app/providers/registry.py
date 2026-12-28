@@ -11,12 +11,14 @@ import logging
 import time
 from collections import deque
 from dataclasses import dataclass
+from pathlib import Path
 
 from ..config import settings
 from ..db import session_scope
 from ..models import Provider, UsageRecord, get_setting
 from ..security.crypto import decrypt
 from .anthropic import AnthropicAdapter
+from .claude_code import ClaudeCodeAdapter
 from .base import (
     ROLES,
     CompletionResult,
@@ -36,9 +38,11 @@ ADAPTERS: dict[str, type[ProviderAdapter]] = {
     "openai": OpenAICompatAdapter,
     "openai_compatible": OpenAICompatAdapter,
     "openrouter": OpenAICompatAdapter,
+    "deepseek": OpenAICompatAdapter,
     "lmstudio": OpenAICompatAdapter,
     "vllm": OpenAICompatAdapter,
     "anthropic": AnthropicAdapter,
+    "claude_code": ClaudeCodeAdapter,
     "gemini": GeminiAdapter,
     "google": GeminiAdapter,
     "ollama": OllamaAdapter,
@@ -49,6 +53,7 @@ DEFAULT_BASE_URLS = {
     "openai": "https://api.openai.com/v1",
     "openai_compatible": "http://127.0.0.1:8080/v1",
     "openrouter": "https://openrouter.ai/api/v1",
+    "deepseek": "https://api.deepseek.com",
     "anthropic": "https://api.anthropic.com",
     "gemini": "https://generativelanguage.googleapis.com",
     "google": "https://generativelanguage.googleapis.com",
@@ -174,7 +179,7 @@ class ProviderService:
             return cached
         snapshot = self.snapshot(provider_id)
         adapter = build_adapter(snapshot)
-        if snapshot.kind != "mock":
+        if snapshot.kind not in ("mock", "claude_code"):
             with session_scope() as s:
                 row = s.get(Provider, provider_id)
                 adapter.api_key = decrypt(row.api_key_enc) if row and row.api_key_enc else None
@@ -316,6 +321,8 @@ class ProviderService:
         project_id: str | None = None,
         spend_authorized: bool = False,
         timeout: float | None = None,
+        working_directory: Path | None = None,
+        agent_tools: list[str] | None = None,
     ) -> CompletionResult:
         snapshot = self.snapshot(provider_id)
         if snapshot.is_paid and not spend_authorized and self.zero_spend_active():
@@ -336,7 +343,7 @@ class ProviderService:
                 attempts += 1
                 await self._rate_gate(snapshot)
                 try:
-                    result = await adapter.complete(
+                    completion_args = dict(
                         model=model,
                         system=system,
                         user=user,
@@ -344,6 +351,14 @@ class ProviderService:
                         temperature=temperature,
                         timeout=timeout,
                     )
+                    if snapshot.kind == "claude_code":
+                        from ..security.paths import assert_within_workspaces
+
+                        completion_args["working_directory"] = (
+                            assert_within_workspaces(working_directory) if working_directory else None
+                        )
+                        completion_args["agent_tools"] = agent_tools or []
+                    result = await adapter.complete(**completion_args)
                     self._record_usage(snapshot, result, purpose=purpose, task_id=task_id,
                                        project_id=project_id)
                     return result

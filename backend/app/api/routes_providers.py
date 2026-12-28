@@ -37,7 +37,7 @@ def provider_kinds() -> dict[str, Any]:
     return {
         "items": [
             {"kind": kind, "default_base_url": DEFAULT_BASE_URLS.get(kind, ""),
-             "requires_key": kind not in ("ollama", "mock"),
+             "requires_key": kind not in ("ollama", "mock", "claude_code"),
              "is_paid_by_default": kind not in ("ollama", "mock", "lmstudio", "vllm")}
             for kind in sorted(ADAPTERS)
         ]
@@ -57,9 +57,9 @@ def list_providers() -> dict[str, Any]:
 @router.post("")
 def add_provider(body: ProviderIn) -> dict[str, Any]:
     base_url = body.base_url.strip() or DEFAULT_BASE_URLS.get(body.kind, "")
-    if body.kind != "mock" and not base_url:
+    if body.kind not in ("mock", "claude_code") and not base_url:
         raise ApiError("invalid_base_url", "A base URL is required for this provider kind.", status=422)
-    if body.kind not in ("ollama", "mock") and not body.api_key:
+    if body.kind not in ("ollama", "mock", "claude_code") and not body.api_key:
         raise ApiError(
             "missing_api_key",
             f"{body.kind} requires an API key. It is encrypted at rest and never returned by the API.",

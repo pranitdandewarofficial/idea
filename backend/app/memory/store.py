@@ -15,10 +15,12 @@ from typing import Iterable
 
 from ..db import session_scope
 from ..models import MemoryItem
+from ..security.redact import redact_text, truncate
 
 _WORD = re.compile(r"[a-z0-9_]{2,}")
 STOP = frozenset("the a an and or of to in for with on is are be this that it as at by from".split())
 MAX_ITEMS_PER_QUERY = 2000
+MAX_PROCEDURAL_LESSONS = 250
 
 
 def _tokens(text: str) -> set[str]:
@@ -124,9 +126,61 @@ def lessons_for(kind: str = "procedural", limit: int = 5) -> list[dict]:
 
 
 def record_lesson(content: str, key: str = "", weight: float = 1.0) -> str:
-    """Procedural memory: a pattern distilled from a finished run."""
-    return remember(namespace="company", scope="company", scope_id=None, key=key,
-                    content=content, kind="procedural", weight=weight)
+    """Persist bounded, redacted procedural evidence from a finished task."""
+    safe_content = truncate(redact_text(content or "").strip(), 20_000)
+    safe_key = truncate(redact_text(key or "").strip(), 200)
+    if not safe_content:
+        return ""
+    bounded_weight = min(max(float(weight), 0.1), 5.0)
+
+    with session_scope() as s:
+        item = None
+        if safe_key:
+            item = (
+                s.query(MemoryItem)
+                .filter(
+                    MemoryItem.scope == "company",
+                    MemoryItem.kind == "procedural",
+                    MemoryItem.key == safe_key,
+                )
+                .order_by(MemoryItem.updated_at.desc())
+                .first()
+            )
+        if item is None:
+            item = MemoryItem(
+                namespace="company",
+                scope="company",
+                scope_id=None,
+                key=safe_key,
+                content=safe_content,
+                kind="procedural",
+                weight=bounded_weight,
+            )
+            s.add(item)
+        else:
+            item.content = safe_content
+            item.weight = bounded_weight
+
+        s.flush()
+        item_id = item.id
+        lessons = s.query(MemoryItem).filter(
+            MemoryItem.scope == "company", MemoryItem.kind == "procedural"
+        )
+        excess = lessons.count() - MAX_PROCEDURAL_LESSONS
+        if excess > 0:
+            stale_ids = [
+                row_id
+                for (row_id,) in (
+                    lessons.with_entities(MemoryItem.id)
+                    .order_by(MemoryItem.weight.asc(), MemoryItem.updated_at.asc())
+                    .limit(excess)
+                    .all()
+                )
+            ]
+            s.query(MemoryItem).filter(MemoryItem.id.in_(stale_ids)).delete(
+                synchronize_session=False
+            )
+        return item_id
 
 
 def forget(*, namespace: str | None = None, scope: str | None = None, scope_id: str | None = None) -> int:

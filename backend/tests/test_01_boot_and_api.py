@@ -2,10 +2,21 @@
 
 from __future__ import annotations
 
+from app.config import REPO_ROOT, Settings
 from app.agents.profiles import PROFILES
 from app.security.auth import current_token
 
 EXPECTED_AGENTS = {p.id for p in PROFILES}
+
+
+def test_empty_path_environment_values_keep_safe_defaults(monkeypatch):
+    monkeypatch.setenv("PRANIT_DATA_DIR", "")
+    monkeypatch.setenv("PRANIT_WORKSPACES_DIR", "")
+    monkeypatch.setenv("PRANIT_DB_URL", "")
+    config = Settings(_env_file=None)
+    assert config.data_dir == REPO_ROOT / ".data"
+    assert config.workspaces_dir == REPO_ROOT / "workspaces"
+    assert config.resolved_db_url() == f"sqlite:///{(REPO_ROOT / '.data' / 'pranit.db').as_posix()}"
 
 
 def test_health_is_unauthenticated_and_reports_real_state(client):

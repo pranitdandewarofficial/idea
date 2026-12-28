@@ -36,6 +36,8 @@ __pycache__/
 .mypy_cache/
 .data/
 workspaces/
+backend/api_token
+backend/secret_key
 *.db
 *.db-wal
 *.db-shm

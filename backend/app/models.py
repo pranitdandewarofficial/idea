@@ -321,6 +321,29 @@ class KnowledgeChunk(Base):
     tokens: Mapped[list] = mapped_column(JSON, default=list)
 
 
+class ProjectCodeChunk(Base):
+    __tablename__ = "project_code_chunks"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(String, ForeignKey("projects.id"), index=True)
+    path: Mapped[str] = mapped_column(String, index=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    start_line: Mapped[int] = mapped_column(Integer, default=1)
+    text: Mapped[str] = mapped_column(Text, default="")
+    tokens: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class ProjectCodeIndex(TimestampMixin, Base):
+    __tablename__ = "project_code_indexes"
+
+    project_id: Mapped[str] = mapped_column(String, ForeignKey("projects.id"), primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String, default="")
+    file_count: Mapped[int] = mapped_column(Integer, default=0)
+    chunk_count: Mapped[int] = mapped_column(Integer, default=0)
+    skipped_files: Mapped[int] = mapped_column(Integer, default=0)
+    truncated: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
 # --------------------------------------------------------------------------- #
 # Decisions (System 1)
 # --------------------------------------------------------------------------- #

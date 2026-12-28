@@ -7,10 +7,6 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
-BACKEND_HOST="${PRANIT_HOST:-127.0.0.1}"
-BACKEND_PORT="${PRANIT_PORT:-8000}"
-FRONTEND_PORT="${PORT:-5173}"
-
 [ -x backend/.venv/bin/python ] || {
   echo "!! backend/.venv is missing. Run ./scripts/setup.sh first."
   exit 1
@@ -20,13 +16,25 @@ FRONTEND_PORT="${PORT:-5173}"
   exit 1
 }
 
-# Load backend/.env if present (values already in the environment win).
+# Read scalar launch values without sourcing the file: Bash parsing would
+# corrupt JSON-style values such as PRANIT_CORS_ORIGINS.
 if [ -f backend/.env ]; then
-  set -a
-  # shellcheck disable=SC1091
-  . backend/.env
-  set +a
+  mapfile -t LAUNCH_VALUES < <(backend/.venv/bin/python - <<'PY'
+from dotenv import dotenv_values
+
+values = dotenv_values("backend/.env")
+print(values.get("PRANIT_HOST") or "127.0.0.1")
+print(values.get("PRANIT_PORT") or "8000")
+print(values.get("PORT") or "5173")
+PY
+)
+else
+  LAUNCH_VALUES=("127.0.0.1" "8000" "5173")
 fi
+
+BACKEND_HOST="${PRANIT_HOST:-${LAUNCH_VALUES[0]}}"
+BACKEND_PORT="${PRANIT_PORT:-${LAUNCH_VALUES[1]}}"
+FRONTEND_PORT="${PORT:-${LAUNCH_VALUES[2]}}"
 
 PIDS=()
 cleanup() {
@@ -55,7 +63,7 @@ echo "==> Frontend http://localhost:${FRONTEND_PORT}"
 (cd frontend && exec ./node_modules/.bin/vite --host 0.0.0.0 --port "$FRONTEND_PORT") &
 PIDS+=("$!")
 
-TOKEN_FILE="backend/.data/api_token"
+TOKEN_FILE="$(cd backend && .venv/bin/python -c 'from app.config import settings; print(settings.data_dir / "api_token")')"
 if [ -f "$TOKEN_FILE" ]; then
   echo
   echo "    API token (also on the Settings screen): $(cat "$TOKEN_FILE")"

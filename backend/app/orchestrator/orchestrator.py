@@ -14,6 +14,7 @@ add one, and only within a hard bound.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import re
 import time
@@ -33,6 +34,7 @@ from ..memory import store as memory
 from ..models import Agent, AuditRecord, Plan, Project, Task, UsageRecord, get_setting, now
 from ..providers.base import ProviderError
 from ..providers.registry import providers
+from ..security.redact import redact_text, truncate
 from ..tools import vcs
 from ..tools.context import ToolContext
 from ..tools.registry import executor
@@ -111,6 +113,36 @@ def _agent_dict(row: Agent) -> dict[str, Any]:
         "home_x": row.home_x,
         "home_y": row.home_y,
     }
+
+
+def _failure_lesson_key(error: str, exit_code: int | None) -> str:
+    signals = repair.classify_error(error, exit_code)
+    category = next(
+        (
+            name
+            for name in (
+                "provider_transient",
+                "policy_denied",
+                "fatal",
+                "contract_violation",
+                "verification_failure",
+            )
+            if signals.get(name)
+        ),
+        "execution",
+    )
+    normalized = re.sub(r"\s+", " ", (error or "").lower()).strip()
+    fingerprint = hashlib.sha256(f"{category}:{normalized}".encode("utf-8")).hexdigest()[:16]
+    return f"failure:{category}:{fingerprint}"
+
+
+def _verification_evidence(verification: dict[str, Any]) -> str:
+    checks = verification.get("checks") or []
+    evidence = [
+        f"{truncate(redact_text(str(check.get('command', 'check'))), 120)} -> exit {check.get('code')}"
+        for check in checks[:5]
+    ]
+    return "; ".join(evidence) or "no verification command was run"
 
 
 def slugify(name: str, fallback: str = "project") -> str:
@@ -790,6 +822,27 @@ class Orchestrator:
                               context={"files": sorted(ctx.changed_files)[:40],
                                        "quality": quality,
                                        "mocked": bool(result.mocked) if result else False}))
+        previous_error = task.get("error")
+        if previous_error and attempt > 1:
+            previous_verification = task.get("verification") or {}
+            prior_exit_code = next(
+                (
+                    int(check["code"])
+                    for check in previous_verification.get("checks", [])
+                    if check.get("code") is not None
+                ),
+                None,
+            )
+            memory.record_lesson(
+                key=_failure_lesson_key(previous_error, prior_exit_code),
+                content=(
+                    "Historical failure/recovery evidence; this does not prove which change caused recovery. "
+                    f"Failure: {truncate(redact_text(previous_error), 800)} "
+                    f"Recovery: retry attempt {attempt} completed successfully. "
+                    f"Verification: {_verification_evidence(verification)}."
+                ),
+                weight=1.5,
+            )
         await self._set_agent_state(profile.id, "idle", None, target="home")
         await bus.emit(
             "task.completed",
@@ -835,6 +888,17 @@ class Orchestrator:
 
         strategy = await repair.decide_strategy(
             task, error, retries, {"quality": quality}, exit_code=exit_code
+        )
+        memory.record_lesson(
+            key=_failure_lesson_key(error, exit_code),
+            content=(
+                "Historical task failure evidence; this is not a verified fix. "
+                f"Task: {truncate(redact_text(str(task.get('title', ''))), 200)}. "
+                f"Failure: {truncate(redact_text(error), 800)} "
+                f"Response: {strategy['strategy']} ({truncate(redact_text(str(strategy['reason'])), 200)}). "
+                f"Verification: {_verification_evidence(verification)}."
+            ),
+            weight=0.8,
         )
         with session_scope() as s:
             row = s.get(Task, task_id)

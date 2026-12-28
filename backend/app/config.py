@@ -25,6 +25,7 @@ class Settings(BaseSettings):
         env_prefix="PRANIT_",
         env_file=(str(REPO_ROOT / ".env"), str(BACKEND_DIR / ".env")),
         env_file_encoding="utf-8",
+        env_ignore_empty=True,
         extra="ignore",
     )
 

@@ -212,8 +212,15 @@ export function ProvidersArea() {
                 {!entry.requires_key && <Badge tone="positive">no key needed</Badge>}
               </div>
               <p className="numeric mt-1 text-xs text-ink-faint">
-                base_url: {entry.default_base_url || "(set manually)"}
+                {entry.kind === "claude_code"
+                  ? "Uses the local Claude Code CLI"
+                  : `base_url: ${entry.default_base_url || "(set manually)"}`}
               </p>
+              {entry.kind === "claude_code" && (
+                <p className="mt-1 text-xs text-ink-soft">
+                  Uses the signed-in Claude Code CLI with file tools only; shell and test commands stay under app policy.
+                </p>
+              )}
             </li>
           ))}
         </ul>
@@ -294,12 +301,16 @@ function ProviderCard({
             {provider.has_key && (
               <Badge tone="positive"><KeyRound size={10} /> key set · {provider.key_fingerprint || "fingerprint unavailable"}</Badge>
             )}
-            {!provider.has_key && provider.kind !== "ollama" && provider.kind !== "mock" && (
+            {!provider.has_key && provider.kind !== "ollama" && provider.kind !== "mock"
+              && provider.kind !== "claude_code" && (
               <Badge tone="danger">no key</Badge>
             )}
           </div>
           <p className="numeric mt-1 truncate text-xs text-ink-faint">
-            {provider.base_url || "(default base url)"} · model {provider.default_model ?? "—"}
+            {provider.kind === "claude_code"
+              ? "local Claude Code CLI"
+              : (provider.base_url || "(default base url)")}
+            {" · model "}{provider.default_model ?? "—"}
             {provider.fallback_model ? ` / fallback ${provider.fallback_model}` : ""}
           </p>
           <p className="numeric mt-0.5 text-[11px] text-ink-faint">
@@ -313,7 +324,9 @@ function ProviderCard({
           <Button size="sm" busy={busy === `test-${provider.id}`} onClick={onTest}>
             <FlaskConical size={12} /> Test
           </Button>
-          <Button size="sm" busy={busy === `models-${provider.id}`} onClick={onModels}>Models</Button>
+          {provider.kind !== "claude_code" && (
+            <Button size="sm" busy={busy === `models-${provider.id}`} onClick={onModels}>Models</Button>
+          )}
           <Button size="sm" onClick={onEdit}>Edit</Button>
           <Button size="sm" variant="ghost" onClick={() => setExpanded((value) => !value)}>
             {expanded ? <X size={12} /> : <Check size={12} className="opacity-0" />} More
@@ -470,21 +483,26 @@ function ProviderForm({
                 .map((entry) => <option key={entry.kind} value={entry.kind}>{entry.kind}</option>)}
             </select>
           </Field>
-          <Field label="Base URL" hint={kindMeta?.default_base_url ? `default: ${kindMeta.default_base_url}` : undefined}>
-            <input className="field numeric" value={form.base_url} placeholder={kindMeta?.default_base_url}
-                   onChange={(event) => setForm({ ...form, base_url: event.target.value })} />
-          </Field>
+          {form.kind !== "claude_code" && (
+            <Field label="Base URL" hint={kindMeta?.default_base_url ? `default: ${kindMeta.default_base_url}` : undefined}>
+              <input className="field numeric" value={form.base_url} placeholder={kindMeta?.default_base_url}
+                     onChange={(event) => setForm({ ...form, base_url: event.target.value })} />
+            </Field>
+          )}
           <Field label="Default model" hint="Used for every role unless overridden below.">
-            <input className="field numeric" value={form.default_model} placeholder="llama3.1:8b"
+            <input className="field numeric" value={form.default_model}
+                   placeholder={form.kind === "claude_code" ? "sonnet" : "llama3.1:8b"}
                    onChange={(event) => setForm({ ...form, default_model: event.target.value })} />
           </Field>
-          <Field label="API key" hint={provider
-            ? `Stored encrypted. Current fingerprint: ${provider.key_fingerprint || "none"}. Leave blank to keep it.`
-            : "Encrypted with Fernet before storage; never returned by the API."}>
-            <input className="field numeric" type="password" value={apiKey} autoComplete="off"
-                   placeholder={provider?.has_key ? "•••••••• (unchanged)" : "sk-…"}
-                   onChange={(event) => setApiKey(event.target.value)} />
-          </Field>
+          {kindMeta?.requires_key !== false && (
+            <Field label="API key" hint={provider
+              ? `Stored encrypted. Current fingerprint: ${provider.key_fingerprint || "none"}. Leave blank to keep it.`
+              : "Encrypted with Fernet before storage; never returned by the API."}>
+              <input className="field numeric" type="password" value={apiKey} autoComplete="off"
+                     placeholder={provider?.has_key ? "•••••••• (unchanged)" : "sk-…"}
+                     onChange={(event) => setApiKey(event.target.value)} />
+            </Field>
+          )}
           <Field label="Organization id" hint="Optional (OpenAI / Anthropic org scoping).">
             <input className="field numeric" value={form.organization_id}
                    onChange={(event) => setForm({ ...form, organization_id: event.target.value })} />

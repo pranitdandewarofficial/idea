@@ -8,8 +8,8 @@ import { useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { clsx } from "clsx";
 import {
-  ExternalLink, FileCode2, FolderTree, GitCommitHorizontal, Play, RefreshCw, ShieldCheck,
-  StopCircle,
+  Database, ExternalLink, FileCode2, FolderTree, GitCommitHorizontal, Play, RefreshCw, Search,
+  ShieldCheck, StopCircle,
 } from "lucide-react";
 import { ApiError, api, describeError } from "../api/client";
 import { useResource } from "../lib/useResource";
@@ -23,10 +23,11 @@ import {
 import { bytes, duration, timeAgo, toneFor } from "../lib/format";
 import type { DeliveryReport, PreviewStatus, Project } from "../lib/types";
 
-type Tab = "files" | "tests" | "git" | "preview" | "security" | "report";
+type Tab = "files" | "code" | "tests" | "git" | "preview" | "security" | "report";
 
 const TABS: { id: Tab; label: string; icon: typeof FileCode2 }[] = [
   { id: "files", label: "Files", icon: FolderTree },
+  { id: "code", label: "Code search", icon: Search },
   { id: "tests", label: "Tests", icon: Play },
   { id: "git", label: "Git", icon: GitCommitHorizontal },
   { id: "preview", label: "Preview", icon: ExternalLink },
@@ -43,6 +44,15 @@ interface TestResult {
 interface GitLog { repo: boolean; commits: { hash: string; author: string; date: string; subject: string }[]; count?: number }
 interface GitDiff { repo: boolean; diff: string; code?: number; stderr?: string }
 interface ScanResult { findings: { file: string; kind: string; excerpt: string }[]; count: number; clean: boolean }
+interface CodeIndexStatus {
+  indexed: boolean; file_count: number; chunk_count: number; skipped_files: number;
+  truncated: boolean; indexed_at: string | null; engine: string; cached?: boolean;
+}
+interface CodeSearchResult {
+  query: string; engine: string; indexed_chunks: number;
+  results: { path: string; start_line: number; score: number; text: string }[];
+  note?: string;
+}
 
 export function ProjectDetail() {
   const { projectId = "" } = useParams();
@@ -118,6 +128,7 @@ export function ProjectDetail() {
       </div>
 
       {tab === "files" && <FilesTab projectId={projectId} />}
+      {tab === "code" && <CodebaseTab projectId={projectId} />}
       {tab === "tests" && <TestsTab projectId={projectId} />}
       {tab === "git" && <GitTab projectId={projectId} />}
       {tab === "preview" && <PreviewTab projectId={projectId} onChanged={project.reload} />}
@@ -143,6 +154,102 @@ export function ProjectDetail() {
         </Panel>
       )}
     </Page>
+  );
+}
+
+function CodebaseTab({ projectId }: { projectId: string }) {
+  const pushToast = useApp((state) => state.pushToast);
+  const status = useResource<CodeIndexStatus>(
+    () => api.get<CodeIndexStatus>(`/api/projects/${projectId}/index`),
+    { deps: [projectId], refreshOn: ["task.", "project.code_indexed"], debounce: 900 },
+  );
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<CodeSearchResult | null>(null);
+  const [busy, setBusy] = useState<"index" | "search" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const indexCode = async () => {
+    setBusy("index");
+    setError(null);
+    try {
+      const indexed = await api.post<CodeIndexStatus>(`/api/projects/${projectId}/index`);
+      await status.reload();
+      pushToast({
+        title: indexed.cached ? "Code index is current" : "Codebase indexed",
+        body: `${indexed.file_count} files · ${indexed.chunk_count} chunks`,
+        tone: "success",
+      });
+    } catch (cause) {
+      setError(describeError(cause));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const searchCode = async () => {
+    if (!query.trim()) return;
+    setBusy("search");
+    setError(null);
+    try {
+      setResults(await api.get<CodeSearchResult>(`/api/projects/${projectId}/index/search`, {
+        q: query.trim(), limit: 8,
+      }));
+    } catch (cause) {
+      setError(describeError(cause));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Panel
+      title="Project code index"
+      subtitle="Local BM25 code search. Relevant matches are also retrieved automatically for agent tasks; this is lexical, not embedding-based semantic search."
+      actions={<Button variant="accent" size="sm" busy={busy === "index"} onClick={() => void indexCode()}>
+        <Database size={13} /> Index code
+      </Button>}
+    >
+      <div className="space-y-3">
+        {error && <ErrorState message={error} />}
+        {status.data?.indexed && (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-ink-faint">
+            <Badge tone="positive">{status.data.chunk_count} chunks</Badge>
+            <span>{status.data.file_count} files indexed</span>
+            {status.data.skipped_files > 0 && <span>{status.data.skipped_files} files skipped</span>}
+            {status.data.truncated && <Badge tone="warning">index limits reached</Badge>}
+          </div>
+        )}
+        {status.error && <ErrorState message={status.error} onRetry={status.reload} />}
+        <form className="flex gap-2" onSubmit={(event) => { event.preventDefault(); void searchCode(); }}>
+          <input
+            className="field min-w-0 flex-1"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search symbols, APIs, behavior, or code terms"
+            aria-label="Search project code"
+          />
+          <Button size="sm" busy={busy === "search"} disabled={!query.trim()} type="submit">
+            <Search size={13} /> Search
+          </Button>
+        </form>
+        {!status.data?.indexed && !results && (
+          <EmptyState title="Codebase not indexed yet" body="Index the workspace to search source files. Agents also create or refresh the index automatically before their tasks." />
+        )}
+        {results && results.results.length === 0 && (
+          <EmptyState title="No code matches" body={results.note ?? "Try different symbols or terms."} />
+        )}
+        {results?.results.map((entry, index) => (
+          <article key={`${entry.path}:${entry.start_line}:${index}`} className="panel-flat p-3">
+            <div className="mb-2 flex items-center gap-2">
+              <FileCode2 size={13} className="text-accent" />
+              <span className="numeric min-w-0 flex-1 truncate text-xs">{entry.path}:{entry.start_line}</span>
+              <Badge tone="muted">score {entry.score}</Badge>
+            </div>
+            <pre className="code max-h-64 overflow-auto whitespace-pre-wrap">{entry.text}</pre>
+          </article>
+        ))}
+      </div>
+    </Panel>
   );
 }
 

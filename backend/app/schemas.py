@@ -137,8 +137,8 @@ class AgentPatch(BaseModel):
 # providers
 # --------------------------------------------------------------------------- #
 ProviderKind = Literal[
-    "openai", "openai_compatible", "openrouter", "lmstudio", "vllm",
-    "anthropic", "gemini", "google", "ollama", "mock",
+    "openai", "openai_compatible", "openrouter", "deepseek", "lmstudio", "vllm",
+    "anthropic", "claude_code", "gemini", "google", "ollama", "mock",
 ]
 
 

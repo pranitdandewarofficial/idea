@@ -9,9 +9,11 @@ import pytest
 
 from app.config import settings
 from app.db import session_scope
+from app.agents.runtime import _workspace_snapshot
 from app.knowledge import ingest
 from app.memory import store as memory
-from app.models import KnowledgeChunk, KnowledgeSource, Provider
+from app.models import KnowledgeChunk, KnowledgeSource, MemoryItem, Provider
+from app.providers.claude_code import ClaudeCodeAdapter
 from app.orchestrator import verifier
 from app.providers.base import ProviderError, SpendBlockedError
 from app.providers.registry import providers
@@ -72,7 +74,110 @@ def test_provider_patch_can_rotate_a_key(authed):
 def test_provider_kinds_are_listed(authed):
     kinds = authed.get("/api/providers/kinds").json()
     names = {item["kind"] if isinstance(item, dict) else item for item in kinds["items"]}
-    assert {"openai", "anthropic", "gemini", "ollama", "openrouter", "lmstudio", "mock"} <= names
+    assert {
+        "openai", "anthropic", "claude_code", "deepseek", "gemini",
+        "ollama", "openrouter", "lmstudio", "mock",
+    } <= names
+
+
+def test_claude_code_provider_needs_no_api_key(authed):
+    body = _create(
+        authed, label="Claude Code", kind="claude_code", default_model="sonnet", is_paid=True,
+    )
+    assert body["kind"] == "claude_code"
+    assert body["has_key"] is False
+    kind = next(item for item in authed.get("/api/providers/kinds").json()["items"]
+                if item["kind"] == "claude_code")
+    assert kind["requires_key"] is False
+    assert kind["is_paid_by_default"] is True
+
+
+def test_claude_code_provider_rejects_working_directories_outside_workspaces(authed, tmp_path):
+    body = _create(authed, label="Claude Code path check", kind="claude_code", is_paid=True)
+    with pytest.raises(ProviderError, match="outside the managed workspaces root"):
+        asyncio.run(providers.complete(
+            provider_id=body["id"],
+            model="sonnet",
+            system="system",
+            user="user",
+            spend_authorized=True,
+            purpose="test",
+            working_directory=tmp_path,
+        ))
+
+
+def test_claude_code_completion_uses_only_profile_file_tools(tmp_path, monkeypatch):
+    adapter = ClaudeCodeAdapter(
+        provider_id="claude-cli", base_url="", default_model="sonnet",
+    )
+    captured: dict = {}
+
+    def fake_executable():
+        return "/usr/bin/claude"
+
+    async def fake_invoke(args, *, cwd, timeout):
+        captured.update(args=args, cwd=cwd, timeout=timeout)
+        return 0, '{"result":"Updated the source file.","usage":{"input_tokens":12,"output_tokens":7}}', "", 15.0
+
+    monkeypatch.setattr(adapter, "_executable", fake_executable)
+    monkeypatch.setattr(adapter, "_invoke", fake_invoke)
+    result = asyncio.run(adapter.complete(
+        model=None,
+        system="agent instructions",
+        user="make the requested change",
+        working_directory=tmp_path,
+        agent_tools=["read_file", "write_file"],
+    ))
+
+    assert result.text == "Updated the source file."
+    assert result.total_tokens == 19
+    assert result.raw["native_tools"] == ["Read", "Glob", "Grep", "Write"]
+    assert captured["cwd"] == tmp_path
+    assert captured["args"][captured["args"].index("--tools") + 1] == "Read,Glob,Grep,Write"
+    assert "Bash" not in captured["args"]
+    assert "--strict-mcp-config" in captured["args"]
+
+
+def test_claude_code_workspace_snapshot_detects_real_file_changes(tmp_path):
+    source = tmp_path / "src" / "app.py"
+    source.parent.mkdir()
+    source.write_text("VALUE = 1\n")
+    before = _workspace_snapshot(tmp_path)
+    source.write_text("VALUE = 2\n")
+    created = tmp_path / "README.md"
+    created.write_text("# Project\n")
+    ignored = tmp_path / "node_modules" / "ignored.js"
+    ignored.parent.mkdir()
+    ignored.write_text("not a project artifact")
+    after = _workspace_snapshot(tmp_path)
+
+    changed = sorted(path for path in before.keys() | after.keys()
+                     if before.get(path) != after.get(path))
+    assert changed == ["README.md", "src/app.py"]
+
+
+def test_claude_code_connectivity_reports_missing_cli(monkeypatch):
+    adapter = ClaudeCodeAdapter(provider_id="claude-cli", base_url="")
+    monkeypatch.setattr("app.providers.claude_code.shutil.which", lambda _: None)
+    ok, message, _ = asyncio.run(adapter.test())
+    assert ok is False
+    assert "Claude Code CLI was not found" in message
+
+
+def test_claude_code_connectivity_check_does_not_make_a_model_call(monkeypatch):
+    adapter = ClaudeCodeAdapter(provider_id="claude-cli", base_url="")
+    captured = {}
+    monkeypatch.setattr(adapter, "_executable", lambda: "/usr/bin/claude")
+
+    async def fake_invoke(args, *, cwd, timeout):
+        captured.update(args=args, cwd=cwd)
+        return 0, "Logged in", "", 4.0
+
+    monkeypatch.setattr(adapter, "_invoke", fake_invoke)
+    ok, message, _ = asyncio.run(adapter.test())
+    assert ok is True
+    assert "no model call" in message
+    assert captured["args"] == ["/usr/bin/claude", "auth", "status"]
 
 
 def test_mock_provider_connectivity_test_is_honest(authed):
@@ -318,3 +423,38 @@ def test_memory_recall_respects_namespaces():
     memory.remember(namespace="qa", content="Flaky test marker: retry twice before failing.", scope="agent")
     assert memory.recall("flaky test marker", namespaces=("qa",))
     assert memory.recall("flaky test marker", namespaces=("devops",)) == []
+
+
+def test_procedural_lessons_are_redacted_deduplicated_and_recalled():
+    lesson_key = "failure:test:lesson-round-trip"
+    memory.record_lesson(
+        "Historical failure evidence: api_key=not-a-real-secret-value",
+        key=lesson_key,
+        weight=0.8,
+    )
+    memory.record_lesson(
+        "A similar verification failure recovered after a retry.",
+        key=lesson_key,
+        weight=1.5,
+    )
+
+    with session_scope() as session:
+        rows = (
+            session.query(MemoryItem)
+            .filter(
+                MemoryItem.scope == "company",
+                MemoryItem.kind == "procedural",
+                MemoryItem.key == lesson_key,
+            )
+            .all()
+        )
+    assert len(rows) == 1
+    assert "not-a-real-secret-value" not in rows[0].content
+    assert "recovered after a retry" in rows[0].content
+
+    hits = memory.recall_for_agent(
+        agent_id="qa",
+        project_id="project-memory-test",
+        query="verification failure retry recovered",
+    )
+    assert any(hit["key"] == lesson_key for hit in hits)

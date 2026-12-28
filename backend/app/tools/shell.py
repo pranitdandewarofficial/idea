@@ -21,6 +21,7 @@ import time
 from pathlib import Path
 
 from ..config import settings
+from ..security.paths import assert_within_workspaces
 from .context import ToolContext
 from .policy import classify_shell
 
@@ -88,13 +89,16 @@ def docker_available() -> bool:
 
 
 async def _run_docker(ctx: ToolContext, argv: list[str], timeout: int) -> dict:
+    workspace = assert_within_workspaces(ctx.root)
     command = [
         "docker", "run", "--rm",
         "--network", "none",
         "--memory", "1g",
         "--cpus", "1",
         "--pids-limit", "256",
-        "-v", f"{ctx.root.resolve()}:/work",
+        "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges:true",
+        "-v", f"{workspace}:/work",
         "-w", "/work",
         ctx.docker_image,
         *argv,
@@ -205,7 +209,17 @@ async def run_shell(ctx: ToolContext, command: str, timeout: int | None = None) 
 async def _execute(ctx: ToolContext, argv: list[str], limit: int) -> dict:
     resolved = resolve_argv(argv)
     tier = ctx.sandbox_tier
-    if tier >= 2 and docker_available():
+    if tier >= 2:
+        if not docker_available():
+            return {
+                "code": 127,
+                "stdout": "",
+                "stderr": "Sandbox tier 2 requires the Docker CLI; refusing to run this command on the host.",
+                "duration_ms": 0.0,
+                "timed_out": False,
+                "command": " ".join(argv),
+                "sandbox": "docker:unavailable",
+            }
         result = await _run_docker(ctx, argv, limit)
         result["sandbox"] = f"docker:{ctx.docker_image}"
         return result

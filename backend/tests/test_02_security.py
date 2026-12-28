@@ -15,6 +15,7 @@ from app.security.crypto import decrypt, encrypt, fingerprint
 from app.security.paths import WorkspaceViolation, assert_within_workspaces, resolve_in_workspace
 from app.security.redact import contains_secret, redact_text, redact_value
 from app.tools.context import ToolContext
+from app.tools import shell
 from app.tools.policy import classify_shell
 from app.tools.registry import executor
 
@@ -187,6 +188,37 @@ def test_shell_timeout_is_enforced(workspace):
     ctx.timeout_seconds = 1
     result = asyncio.run(executor.execute(ctx, "run_shell", {"command": "python -c \"import time;time.sleep(9)\""}))
     assert result.result["code"] != 0 or "timed out" in (result.reason or "").lower()
+
+
+def test_tier_two_refuses_host_fallback_without_docker_cli(workspace, monkeypatch):
+    ctx = _ctx(workspace)
+    ctx.sandbox_tier = 2
+    monkeypatch.setattr(shell, "docker_available", lambda: False)
+    monkeypatch.setattr(shell, "_spawn", lambda *args, **kwargs: pytest.fail("must not run on the host"))
+    result = asyncio.run(shell._execute(ctx, ["python", "--version"], 5))
+    assert result["code"] == 127
+    assert result["sandbox"] == "docker:unavailable"
+    assert "refusing to run this command on the host" in result["stderr"]
+
+
+def test_docker_sandbox_has_no_network_and_drops_capabilities(workspace, monkeypatch):
+    ctx = _ctx(workspace)
+    captured = {}
+
+    async def fake_spawn(command, *, cwd, timeout, env):
+        captured.update(command=command, cwd=cwd, timeout=timeout, env=env)
+        return {"code": 0, "stdout": "", "stderr": "", "duration_ms": 1.0}
+
+    monkeypatch.setattr(shell, "_spawn", fake_spawn)
+    result = asyncio.run(shell._run_docker(ctx, ["python", "--version"], 7))
+    command = captured["command"]
+    assert result["code"] == 0
+    assert command[command.index("--network") + 1] == "none"
+    assert command[command.index("--cap-drop") + 1] == "ALL"
+    assert command[command.index("--security-opt") + 1] == "no-new-privileges:true"
+    assert command[command.index("--memory") + 1] == "1g"
+    assert command[command.index("--pids-limit") + 1] == "256"
+    assert command[command.index("-v") + 1] == f"{workspace.resolve()}:/work"
 
 
 # --------------------------------------------------------------------------- #
